@@ -1,4 +1,5 @@
-# Tokyo Jungle Recompiled -- full automatic build (called by BUILD.bat).
+# Tokyo Jungle Recompiled -- full automatic build. TokyoJungle.exe (the launcher) downloads
+# this repository at its own commit into .build\tokyojungle and runs this script from there.
 #
 # Needs only, in -Root:
 #   * the extracted game folder (any name; it must contain USRDIR\EBOOT.BIN and PARAM.SFO),
@@ -7,16 +8,17 @@
 #     EP9000-NPEA00275_00-00000020120613AR.rap)
 # Produces, in -Root:
 #   * TokyoJungle.exe        launcher (resolution / full screen screen)
-#   * engine\                recompiled game, ffmpeg.exe, decrypted EBOOT.ELF
+#   * engine\                recompiled game, ffmpeg.exe, decrypted EBOOT.ELF, version.txt
+#                            (the commit it was built from: the launcher rebuilds on a new one)
 #   * launcher.ini           points the launcher at the game folder
 # Work files go to -Root\.build (safe to delete after a successful build).
 #
 # Steps: tools (winget) -> ps3recomp + patches -> decrypt with RPCS3 ->
 # generate PPU/SPU code -> compile -> launcher -> assemble.
 #
-# RecompLauncher (TokyoJungle.exe --prepare) adds -Game <folder> (the game folder,
-# anywhere; the .rap may also sit in it or next to it) and -Progress (prints
-# "progress <0..1> <text>" lines for its setup screen).
+# The launcher adds -Game <folder> (the game folder, anywhere; the .rap may also sit in it
+# or next to it) and -Progress (prints "progress <0..1> <text>" lines for its setup screen
+# and RecompLauncher's).
 param(
     [Parameter(Mandatory = $true)][string]$Root,
     [string]$Rpcs3 = '',        # existing rpcs3.exe; empty = auto-detect or download
@@ -118,7 +120,7 @@ if (-not $region) {
 }
 $release = $Releases[$region]
 $env:TJ_REGION = $region   # read by the Python steps (scripts/tj_region.py)
-# The license: next to BUILD.bat, else in the game folder or next to it; this release's by name
+# The license: next to the launcher, else in the game folder or next to it; this release's by name
 # first, so a folder holding both licenses still works.
 $rapDirs = @($Root, $game.FullName, (Split-Path $game.FullName)) | Select-Object -Unique
 $rap = @($release.Rap, '*.rap') | ForEach-Object { $filter = $_
@@ -199,8 +201,8 @@ cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
 Run 'pip install' { & $py -m pip install -q --disable-pip-version-check -r (Join-Path $Repo 'requirements.txt') }
 
 # --- 2. ps3recomp + patches --------------------------------------------------------
-# Stamps record what a build came from, so running BUILD.bat again after
-# `git pull` re-patches and recompiles instead of keeping the old game.
+# Stamps record what a build came from, so building again after
+# a new version re-patches and recompiles instead of keeping the old game.
 # Builds made before the stamps existed have none and are redone once.
 function Read-Stamp($path) {
     if (-not (Test-Path -LiteralPath $path)) { return '' }
@@ -268,7 +270,7 @@ if ($needElf -or $needEdat) {
         if ($LASTEXITCODE -or -not (Test-Path (Join-Path $dir 'rpcs3.exe'))) {
             $sevenZip = Find-7Zip
             if (-not $sevenZip) { Winget-Install '7zip.7zip' @(); $sevenZip = Find-7Zip }
-            if (-not $sevenZip) { Fail 'could not extract RPCS3: install 7-Zip (https://7-zip.org) and run BUILD.bat again' }
+            if (-not $sevenZip) { Fail 'could not extract RPCS3: install 7-Zip (https://7-zip.org) and build again' }
             Run 'extract RPCS3 (7-Zip)' { & $sevenZip x -y "-o$dir" $archive }
         }
         $Rpcs3 = Join-Path $dir 'rpcs3.exe'
@@ -342,7 +344,7 @@ Say 'Compiling the launcher' 0.96
 $launcherSrc = Join-Path $Repo 'tools\launcher\launcher.c'
 $launcherExe = Join-Path $Work 'TokyoJungle.exe'
 Run 'launcher icon' { llvm-rc /no-preprocess "/FO$Work\launcher.res" (Join-Path $Repo 'tools\launcher\launcher.rc') }
-Run 'launcher' { clang-cl /O2 /nologo /MT /utf-8 -D_CRT_SECURE_NO_WARNINGS $launcherSrc "/Fe:$launcherExe" "/Fo:$Work\launcher.obj" /link "$Work\launcher.res" /SUBSYSTEM:WINDOWS user32.lib gdi32.lib comctl32.lib dwmapi.lib shell32.lib ole32.lib windowscodecs.lib uuid.lib }
+Run 'launcher' { clang-cl /O2 /nologo /MT /utf-8 -D_CRT_SECURE_NO_WARNINGS "-DTJ_COMMIT=$($Head.Trim())" $launcherSrc "/Fe:$launcherExe" "/Fo:$Work\launcher.obj" /link "$Work\launcher.res" /SUBSYSTEM:WINDOWS user32.lib gdi32.lib comctl32.lib dwmapi.lib shell32.lib ole32.lib windowscodecs.lib uuid.lib }
 Pop-Location
 
 # --- 5. Assemble ---------------------------------------------------------------------------
@@ -353,6 +355,7 @@ Copy-Item $Exe $Engine -Force
 Copy-Item $ffmpeg $Engine -Force
 Copy-Item (Join-Path $InDir 'EBOOT.ELF'), (Join-Path $InDir 'PARAM.SFO') (Join-Path $Engine 'input') -Force
 if (-not (Test-Path (Join-Path $Engine 'controls.ini'))) { Copy-Item (Join-Path $Repo 'controls.ini') $Engine }
+Set-Content -LiteralPath (Join-Path $Engine 'version.txt') -Value $Head.Trim() -Encoding ASCII
 $launcherDest = Join-Path $Root 'TokyoJungle.exe'
 try { Copy-Item $launcherExe $launcherDest -Force -ErrorAction Stop }
 catch {

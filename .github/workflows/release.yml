@@ -1,4 +1,4 @@
-# Attaches the release zip (BUILD.bat, the launcher and recomplauncher.json) to every
+# Attaches the release zip (the launcher and recomplauncher.json) to every
 # published GitHub release, so RecompLauncher can install it. No game data is involved.
 name: Release zip
 

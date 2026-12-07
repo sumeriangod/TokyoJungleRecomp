@@ -39,8 +39,9 @@ license file: the North American (`NPUA80523`) or the European (`NPEA00275`) PSN
 
 That's it. If something goes wrong, **Build log** opens the full log (`build.log` in the same folder).
 
-**Without the launcher:** put `BUILD.bat`, your extracted game folder (any name) and its `.rap` in
-one folder, double-click **`BUILD.bat`** and wait; then open **`TokyoJungle.exe`**.
+**Updates:** unzip a new release over the old one. Its `TokyoJungle.exe` sees that the game was
+built from an older version and shows the setup screen again: press **Build the game**. Your saves
+and settings stay.
 
 **With [RecompLauncher](https://recomplauncher.com):** install Tokyo Jungle Recompiled there and pick your
 game folder (put the `.rap` inside it). The launcher runs the same build on its setup screen, and Play
@@ -48,12 +49,13 @@ opens the game's own launcher window (below). In RecompLauncher's big-picture mo
 straight away in full screen, with the choices last saved in that window.
 
 <details>
-<summary><b>What BUILD.bat does</b></summary>
+<summary><b>What the build does</b></summary>
 
 1. Installs anything missing with `winget`: Git, Python (any 3.10 or newer is used), CMake, Ninja, LLVM,
    Visual Studio 2022 Build Tools (C++) and FFmpeg. The Visual Studio installer may ask for
    administrator permission.
-2. Downloads ps3recomp at the commit this port was made for and applies the port's patches.
+2. Downloads this project at the version that matches your `TokyoJungle.exe`, then ps3recomp at the
+   commit this port was made for, and applies the port's patches.
 3. Decrypts `EBOOT.BIN` and `tj.edat` with **your** `.rap` through RPCS3. An existing RPCS3 install
    is used if found; otherwise the portable build is downloaded from the
    [official RPCS3 releases](https://github.com/RPCS3/rpcs3-binaries-win) and checked by SHA-256.
@@ -96,8 +98,8 @@ Command line (handy for Steam shortcuts): `-play` uses the saved choice, `-2k` f
 - **Survival mode works start to finish.** A full **102-year run** (about 2 hours) was played with
   no crash or freeze.
 - **60 FPS**, including big fights.
-- **Movies, player and animal models, menus, sound and PC controls** work in builds made with
-  `BUILD.bat`.
+- **Movies, player and animal models, menus, sound and PC controls** work in builds made by the
+  launcher.
 - **Still to check:** Story mode, save and reload across sessions, local 2-player, and Steam Deck /
   Proton.
 
@@ -133,15 +135,15 @@ finishes first.
 
 | Problem | What to do |
 |---|---|
-| `BUILD.bat` stops with an error | Read the last lines of `build.log`. Run `BUILD.bat` again after fixing it; finished steps are skipped. |
-| "no folder with USRDIR\EBOOT.BIN" | The game folder must sit **directly** in the same folder as `BUILD.bat`, or be chosen in the launcher. |
+| The build stops with an error | Press **Build log** and read its last lines. Press **Build the game** again after fixing it; finished steps are skipped. |
+| "has no USRDIR\EBOOT.BIN and PARAM.SFO" | Choose the extracted game folder itself, the one with `PARAM.SFO` and `USRDIR` inside. |
 | "RPCS3 did not decrypt the EBOOT" | The `.rap` isn't this copy's license (`UP9000-NPUA80523_00-TOKYOJUNGLE00001` or `EP9000-NPEA00275_00-00000020120613AR`). |
 | "the decrypted EBOOT is not the supported one" | A different game version: only v1.00 of `NPUA80523` or `NPEA00275` is supported, without the 1.01 update. |
-| Movies are skipped | `engine\ffmpeg.exe` is missing; run `BUILD.bat` again. |
+| Movies are skipped | `engine\ffmpeg.exe` is missing; build again with `TokyoJungle.exe --rebuild`. |
 | The controller does nothing | Click the game window once (input only goes to the focused window). |
 | Anything else | Logs of the last session are in `logs\stdout.log` and `logs\stderr.log`. |
 
-To rebuild from scratch, run `BUILD.bat -Rebuild`.
+To rebuild from scratch, start `TokyoJungle.exe --rebuild` (from a command line or a shortcut).
 
 ## How it works
 
@@ -199,7 +201,7 @@ newer ps3recomp tools and steps than the README listed. This fork scripts all of
 <details>
 <summary><b>Manual build (for developers)</b></summary>
 
-The steps `BUILD.bat` runs, by hand. You need CMake, Ninja, LLVM (clang-cl), Visual Studio 2022
+The steps the build runs, by hand. You need CMake, Ninja, LLVM (clang-cl), Visual Studio 2022
 Build Tools and Python 3.10+, plus the decrypted `EBOOT.ELF` and `PARAM.SFO` of your copy.
 
 ```bash

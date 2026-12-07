@@ -20,9 +20,14 @@
  * -fullscreen forces full screen. Holding Shift while
  * starting shows the window even when "start directly" was ticked.
  *
+ * Until the game is built (or after a new release), a setup screen picks the game folder
+ * and its license and runs the build: Git and this launcher's version of the project in
+ * .build\, then scripts\tj_build_all.ps1 (tools, decryption, recompilation, engine\).
+ *   --rebuild         builds again from scratch (the setup screen, then -Rebuild)
+ *
  * For RecompLauncher (recomplauncher.json), only used when passed:
  *   --game <folder>   the extracted game folder, anywhere (instead of [paths] game=)
- *   --prepare         runs BUILD.bat on that folder with no window and passes its
+ *   --prepare         runs the build on that folder with no window and passes its
  *                     "progress 0.4 Text" lines through on stdout
  */
 #define WIN32_LEAN_AND_MEAN
@@ -89,19 +94,80 @@ static wchar_t g_art[MAXP];   /* the game's PIC1.PNG */
 static Settings g_settings;
 static int g_play;
 
-/* Setup screen, shown instead of the settings when the game isn't built yet (or its folder
- * moved): the game folder, its license, then BUILD.bat with a progress bar. */
+/* Setup screen, shown instead of the settings when the game isn't built yet, was built from
+ * another version of the code, or its folder moved: the game folder, its license, then the
+ * build with a progress bar. */
 static int g_setup;                  /* 1: the window shows the setup steps */
+static int g_update;                 /* 1: engine\ is from another version of the code */
+static int g_rebuild;                /* --rebuild: regenerate and recompile everything */
 static wchar_t g_game[MAXP];         /* the chosen game folder, "" if none */
 static const wchar_t* g_release;     /* L"NPUA80523" / L"NPEA00275"; NULL: g_game isn't one */
 static wchar_t g_rap[MAXP];          /* the license found for it, "" if none */
-static HANDLE g_build_job;           /* BUILD.bat and everything it starts: closing it stops them */
+static HANDLE g_build_job;           /* the build and everything it starts: closing it stops them */
 static int g_building, g_build_ok, g_build_failed;
 static double g_build_frac;
 static wchar_t g_build_step[256], g_build_error[512];
 static ULONGLONG g_build_start;
 #define WM_BUILD_PROGRESS (WM_APP + 1)  /* wp: fraction x 1000, lp: malloc'd wide text */
-#define WM_BUILD_DONE     (WM_APP + 2)  /* wp: BUILD.bat's exit code */
+#define WM_BUILD_DONE     (WM_APP + 2)  /* wp: the build's exit code */
+
+/* The commit of this repository the launcher builds: the release and build scripts pass
+ * -DTJ_COMMIT=<sha>. A launcher compiled by hand has none: it builds the latest code and
+ * takes any engine\. */
+#define TJ_STR2(x) #x
+#define TJ_STR(x) TJ_STR2(x)
+#ifdef TJ_COMMIT
+static const char g_commit[] = TJ_STR(TJ_COMMIT);
+#else
+static const char g_commit[] = "";
+#endif
+
+/* The bootstrap (it used to be BUILD.bat): Git, this launcher's version of the project in
+ * .build\tokyojungle, then the build script in it. Written to .build\setup.ps1 and run. */
+static const char k_setup_ps1[] =
+    "param([string]$Root, [string]$Game = '', [string]$Commit = '', [switch]$Rebuild)\r\n"
+    "$ErrorActionPreference = 'Continue'\r\n"
+    "$src = Join-Path $Root '.build\\tokyojungle'\r\n"
+    "$log = Join-Path $Root 'build.log'\r\n"
+    "$repo = if ($env:TJ_REPO) { $env:TJ_REPO } else { 'https://github.com/sumeriangod/tokyojungle.git' }\r\n"
+    "function Stop-Setup($t) {\r\n"
+    "    Write-Host \"progress 0 ERROR: $t\"\r\n"
+    "    Add-Content -LiteralPath $log -Value \"ERROR: $t\"\r\n"
+    "    exit 1\r\n"
+    "}\r\n"
+    "function Find-Git {\r\n"
+    "    $g = Get-Command git.exe -ErrorAction SilentlyContinue | Select-Object -First 1\r\n"
+    "    if ($g) { return $g.Source }\r\n"
+    "    $p = Join-Path $env:ProgramFiles 'Git\\cmd\\git.exe'\r\n"
+    "    if (Test-Path $p) { return $p }\r\n"
+    "}\r\n"
+    "function Log-Run([scriptblock]$cmd) { & $cmd *>&1 | ForEach-Object { \"$_\" } | Add-Content -LiteralPath $log }\r\n"
+    "$git = Find-Git\r\n"
+    "if (-not $git) {\r\n"
+    "    Write-Host 'progress 0 Installing Git'\r\n"
+    "    Log-Run { winget install -e --id Git.Git --silent --accept-package-agreements --accept-source-agreements --disable-interactivity }\r\n"
+    "    $git = Find-Git\r\n"
+    "    if (-not $git) { Stop-Setup 'Git could not be installed: install it from git-scm.com, then build again' }\r\n"
+    "}\r\n"
+    "$env:PATH = (Split-Path $git) + ';' + $env:PATH\r\n"
+    "if (-not (Test-Path (Join-Path $src '.git'))) {\r\n"
+    "    Write-Host 'progress 0 Downloading the project'\r\n"
+    "    if (Test-Path $src) { Remove-Item -Recurse -Force $src }\r\n"
+    "    Log-Run { git clone -q $repo $src }\r\n"
+    "    if ($LASTEXITCODE) { Stop-Setup \"could not download $repo\" }\r\n"
+    "} else {\r\n"
+    "    Write-Host 'progress 0 Updating the project'\r\n"
+    "    Log-Run { git -C $src fetch -q origin }   # offline: the copy already here still builds\r\n"
+    "}\r\n"
+    "$want = if ($Commit) { $Commit } else { 'origin/HEAD' }\r\n"
+    "Log-Run { git -C $src checkout -q -f $want }\r\n"
+    "if ($LASTEXITCODE) { Stop-Setup \"could not get version $want of the project\" }\r\n"
+    "$a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $src 'scripts\\tj_build_all.ps1'),\r\n"
+    "       '-Root', $Root, '-Progress')\r\n"
+    "if ($Game) { $a += @('-Game', $Game) }\r\n"
+    "if ($Rebuild) { $a += '-Rebuild' }\r\n"
+    "& powershell.exe @a\r\n"
+    "exit $LASTEXITCODE\r\n";
 
 static int exists(const wchar_t* p) {
     return GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES;
@@ -440,6 +506,9 @@ static void paint_setup(HDC mem, int m, int w) {
         swprintf(status, 700, L"%ls  \x00B7  %llu:%02llu", g_build_step[0] ? g_build_step : L"Starting",
                  s / 60, s % 60);
         color = C_TEXT;
+    } else if (g_update) {
+        swprintf(status, 700, L"This version of Tokyo Jungle Recompiled needs the game built again. "
+                 L"Your saves and settings stay.");
     } else {
         swprintf(status, 700, L"The first build takes 30\x2013" L"60 minutes and installs the tools it "
                  L"needs; Windows may ask for permission.");
@@ -582,7 +651,7 @@ static void add(HWND parent, int id, int x, int y, int w, int h) {
 /* ---- setup screen: game folder, license, build ---------------------------- */
 
 /* L"NPUA80523" or L"NPEA00275" when dir is an extracted Tokyo Jungle (PARAM.SFO and
- * USRDIR\EBOOT.BIN), else NULL. BUILD.bat checks the version (v1.00) itself. */
+ * USRDIR\EBOOT.BIN), else NULL. The build checks the version (v1.00) itself. */
 static const wchar_t* game_release(const wchar_t* dir) {
     wchar_t p[MAXP];
     char sfo[4096];
@@ -601,7 +670,23 @@ static const wchar_t* game_release(const wchar_t* dir) {
     return NULL;
 }
 
-/* The license where BUILD.bat looks for it (the game folder, the folder above it, next to
+/* Whether engine\ was built from this launcher's version of the code: engine\version.txt,
+ * written by the build, holds the commit. A launcher without TJ_COMMIT takes any engine. */
+static int engine_current(const wchar_t* engine) {
+    if (!g_commit[0]) return 1;
+    wchar_t p[MAXP];
+    char v[64];
+    DWORD n = 0;
+    join(p, engine, L"version.txt");
+    HANDLE f = CreateFileW(p, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) return 0;   /* built before versions were recorded */
+    if (!ReadFile(f, v, sizeof v - 1, &n, NULL)) n = 0;
+    CloseHandle(f);
+    v[n] = 0;
+    return !strncmp(v, g_commit, sizeof g_commit - 1);
+}
+
+/* The license where the build looks for it (the game folder, the folder above it, next to
  * this launcher): this release's file by name first, else any .rap. */
 static void find_rap(void) {
     wchar_t dirs[3][MAXP], pattern[MAXP];
@@ -676,7 +761,27 @@ static int pick_path(HWND owner, int folder, wchar_t* out) {
 
 typedef struct { HANDLE pipe, process; HWND hwnd; } BuildRun;
 
-/* Reads BUILD.bat's output: "progress <0..1> <text>" lines become WM_BUILD_PROGRESS
+/* The build's command line (PowerShell running .build\setup.ps1, written here first) on the
+ * game folder ("" or NULL: the one next to this launcher). 0 if the script can't be written. */
+static int build_command(wchar_t* cmd, size_t n, const wchar_t* game) {
+    wchar_t dir[MAXP], script[MAXP];
+    join(dir, g_base, L".build");
+    CreateDirectoryW(dir, NULL);
+    join(script, dir, L"setup.ps1");
+    HANDLE f = CreateFileW(script, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return 0;
+    DWORD w = 0;
+    const BOOL ok = WriteFile(f, k_setup_ps1, sizeof k_setup_ps1 - 1, &w, NULL) && w == sizeof k_setup_ps1 - 1;
+    CloseHandle(f);
+    if (!ok) return 0;
+    const int g = game && game[0];
+    swprintf(cmd, n, L"powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"%ls\" -Root \"%ls\"%ls%ls%ls%hs%hs%ls",
+             script, g_base, g ? L" -Game \"" : L"", g ? game : L"", g ? L"\"" : L"",
+             g_commit[0] ? " -Commit " : "", g_commit, g_rebuild ? L" -Rebuild" : L"");
+    return 1;
+}
+
+/* Reads the build's output: "progress <0..1> <text>" lines become WM_BUILD_PROGRESS
  * (tj_build_all.ps1 -Progress prints them; errors start with "ERROR:"). Then WM_BUILD_DONE. */
 static DWORD WINAPI build_reader(LPVOID arg) {
     BuildRun* run = (BuildRun*)arg;
@@ -710,18 +815,16 @@ static DWORD WINAPI build_reader(LPVOID arg) {
     return 0;
 }
 
-/* Starts BUILD.bat -Progress -Game <folder> without a window, in a job that closing
- * g_build_job ends (BUILD.bat starts PowerShell, compilers, RPCS3...). */
+/* Starts the build on g_game without a window, in a job that closing g_build_job ends
+ * (the build starts PowerShell, Git, compilers, RPCS3...). */
 static int build_start(HWND hwnd) {
-    wchar_t bat[MAXP], cmd[3 * MAXP];
-    join(bat, g_base, L"BUILD.bat");
-    if (!exists(bat)) {
-        swprintf(g_build_error, 512, L"BUILD.bat is missing next to TokyoJungle.exe: download the "
-                 L"release zip again.");
+    wchar_t cmd[4 * MAXP];
+    if (!build_command(cmd, 4 * MAXP, g_game)) {
+        swprintf(g_build_error, 512, L"Could not write .build\\setup.ps1 next to TokyoJungle.exe: "
+                 L"put the game somewhere you can write to.");
         g_build_failed = 1;
         return 0;
     }
-    swprintf(cmd, 3 * MAXP, L"cmd.exe /d /s /c \"\"%ls\" -Progress -Game \"%ls\"\"", bat, g_game);
     SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
     HANDLE rd = NULL, wr = NULL;
     if (!CreatePipe(&rd, &wr, &sa, 0)) return 0;
@@ -733,7 +836,6 @@ static int build_start(HWND hwnd) {
     si.hStdInput = in;
     si.hStdOutput = wr;
     si.hStdError = wr;
-    SetEnvironmentVariableW(L"TJ_NO_PAUSE", L"1");   /* BUILD.bat ends without "pause" */
     g_build_job = CreateJobObjectW(NULL, NULL);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim;
     memset(&lim, 0, sizeof lim);
@@ -747,7 +849,7 @@ static int build_start(HWND hwnd) {
     if (in != INVALID_HANDLE_VALUE) CloseHandle(in);
     if (!started) {
         CloseHandle(rd);
-        swprintf(g_build_error, 512, L"Could not start BUILD.bat (error %lu).", GetLastError());
+        swprintf(g_build_error, 512, L"Could not start the build (PowerShell, error %lu).", GetLastError());
         g_build_failed = 1;
         return 0;
     }
@@ -769,7 +871,7 @@ static int build_start(HWND hwnd) {
     return 1;
 }
 
-/* Quit while building: ask, then end BUILD.bat and everything it started. */
+/* Quit while building: ask, then end the build and everything it started. */
 static int stop_build_ok(HWND hwnd) {
     if (!g_building) return 1;
     if (MessageBoxW(hwnd, L"Stop the build?\n\nRun it again later: the steps already done are skipped.",
@@ -1046,30 +1148,25 @@ static int show_settings(HINSTANCE inst) {
 
 /* ---- RecompLauncher setup step (--prepare) --------------------------------- */
 
-/* Runs BUILD.bat next to this launcher on the game folder, without a window.
- * Its output (with tj_build_all.ps1's "progress" lines) goes to our stdout,
- * which RecompLauncher reads. Returns BUILD.bat's exit code. */
+/* Runs the build on the game folder, without a window. Its output (with
+ * tj_build_all.ps1's "progress" lines) goes to our stdout, which RecompLauncher
+ * reads. Returns the build's exit code. */
 static int prepare(const wchar_t* game) {
     HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
     HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
-    wchar_t bat[MAXP];
-    join(bat, g_base, L"BUILD.bat");
-    if (!exists(bat)) {
-        static const char msg[] = "progress 0 BUILD.bat is missing next to TokyoJungle.exe\n";
-        DWORD n;
-        if (out && out != INVALID_HANDLE_VALUE) WriteFile(out, msg, sizeof msg - 1, &n, NULL);
-        return 2;
-    }
-
     wchar_t g[MAXP] = L"";
     if (game) {
         wcsncpy(g, game, MAXP - 1);
         g[MAXP - 1] = 0;
         strip_trailing_slashes(g);  /* "C:\x\" would end the quoted argument early */
     }
-    wchar_t cmd[3 * MAXP];
-    swprintf(cmd, 3 * MAXP, L"cmd.exe /d /s /c \"\"%ls\" -Progress%ls%ls%ls\"", bat,
-             g[0] ? L" -Game \"" : L"", g, g[0] ? L"\"" : L"");
+    wchar_t cmd[4 * MAXP];
+    if (!build_command(cmd, 4 * MAXP, g)) {
+        static const char msg[] = "progress 0 ERROR: could not write .build\\setup.ps1 next to TokyoJungle.exe\n";
+        DWORD n;
+        if (out && out != INVALID_HANDLE_VALUE) WriteFile(out, msg, sizeof msg - 1, &n, NULL);
+        return 2;
+    }
 
     SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
     HANDLE in = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
@@ -1082,7 +1179,6 @@ static int prepare(const wchar_t* game) {
     si.hStdOutput = out;
     si.hStdError = (err && err != INVALID_HANDLE_VALUE) ? err : out;
 
-    SetEnvironmentVariableW(L"TJ_NO_PAUSE", L"1");  /* BUILD.bat ends without "pause" */
     PROCESS_INFORMATION pi;
     if (!CreateProcessW(NULL, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, g_base, &si, &pi))
         return 3;
@@ -1119,6 +1215,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
         const wchar_t* a = __wargv[i];
         if (!_wcsicmp(a, L"--game") && i + 1 < __argc) arg_game = __wargv[++i];
         else if (!_wcsicmp(a, L"--prepare")) arg_prepare = 1;
+        else if (!_wcsicmp(a, L"--rebuild")) g_rebuild = 1;
         else if (wcsstr(a, L"-play")) arg_play = 1;
         else if (wcsstr(a, L"-2k") || wcsstr(a, L"-2K")) arg_2k = 1;
         else if (wcsstr(a, L"-4k") || wcsstr(a, L"-4K")) arg_4k = g_4k_ok;
@@ -1137,8 +1234,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
     join(tmp, g_base, L"TokyoJungle.exe.old");
     DeleteFileW(tmp);
 
-    /* The recompiled game and its game folder. When the game isn't built yet (or the folder
-     * it was built from moved), the setup screen asks for the folder and runs the build. */
+    /* The recompiled game and its game folder. When the game isn't built yet, comes from
+     * another version of the code (a new release) or its folder moved, the setup screen asks
+     * for the folder and runs the build. */
     for (int attempt = 0; ; attempt++) {
         const wchar_t* engine_dirs[] = { L"engine", L"build\\tokyojungle" };
         const wchar_t* exe_names[]   = { L"tokyojungle.exe", L"build-clang\\tokyojungle.exe" };
@@ -1154,9 +1252,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
         if (!exists(tmp)) built = 0;
         join(tmp, engine, L"input\\PARAM.SFO");
         if (!exists(tmp)) built = 0;
+        if (built && !attempt && (g_rebuild || !engine_current(engine))) {
+            built = 0;
+            g_update = !g_rebuild;
+        }
 
-        /* Game folder: --game, else [paths] game= in launcher.ini (written by
-         * BUILD.bat; a name next to this launcher or a full path), NPUA80523 by default. */
+        /* Game folder: --game, else [paths] game= in launcher.ini (written by the
+         * build; a name next to this launcher or a full path), NPUA80523 by default. */
         wchar_t game_dir[MAXP];
         if (arg_game) {
             wcsncpy(game_dir, arg_game, MAXP - 1);
