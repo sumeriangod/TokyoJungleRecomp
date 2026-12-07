@@ -35,6 +35,20 @@ target_compile_definitions(ps3recomp_runtime PRIVATE
 target_compile_definitions(ps3recomp_runtime PRIVATE
     PS3RECOMP_PROMPT_ART)
 
+# Game release: US = NPUA80523 (North America), EU = NPEA00275 (Europe). The port's
+# hand-written guest addresses are the US ones; src/tj_region.h shifts them for EU (TJ_ADDR)
+# and is force-included (clang-cl/MSVC /FI) in the runtime and the game.
+set(TJ_REGION "US" CACHE STRING "Game release: US (NPUA80523) or EU (NPEA00275)")
+set_property(CACHE TJ_REGION PROPERTY STRINGS US EU)
+if(NOT TJ_REGION MATCHES "^(US|EU)$")
+    message(FATAL_ERROR "TJ_REGION must be US or EU, not ${TJ_REGION}")
+endif()
+set(TJ_REGION_INCLUDE "$<$<COMPILE_LANGUAGE:C,CXX>:/FI${CMAKE_SOURCE_DIR}/src/tj_region.h>")
+target_compile_options(ps3recomp_runtime PRIVATE ${TJ_REGION_INCLUDE})
+if(TJ_REGION STREQUAL "EU")
+    target_compile_definitions(ps3recomp_runtime PRIVATE TJ_REGION_EU)
+endif()
+
 # =============================================================================
 # Generated recompiled code
 # =============================================================================
@@ -322,6 +336,10 @@ target_link_libraries(tokyojungle PRIVATE
     ps3recomp_runtime
 )
 target_compile_definitions(tokyojungle PRIVATE PS3RECOMP_SPU_MAIN_WRITE_GATE)
+target_compile_options(tokyojungle PRIVATE ${TJ_REGION_INCLUDE})
+if(TJ_REGION STREQUAL "EU")
+    target_compile_definitions(tokyojungle PRIVATE TJ_REGION_EU)
+endif()
 
 if(PS3RECOMP_BUILD_TESTS)
     include(CTest)

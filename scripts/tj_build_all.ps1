@@ -1,8 +1,10 @@
 # Tokyo Jungle Recompiled -- full automatic build (called by BUILD.bat).
 #
 # Needs only, in -Root:
-#   * the extracted game folder (any name; it must contain USRDIR\EBOOT.BIN and PARAM.SFO)
-#   * the license file UP9000-NPUA80523_00-TOKYOJUNGLE00001.rap
+#   * the extracted game folder (any name; it must contain USRDIR\EBOOT.BIN and PARAM.SFO),
+#     North American NPUA80523 or European NPEA00275, v1.00
+#   * its license file (UP9000-NPUA80523_00-TOKYOJUNGLE00001.rap or
+#     EP9000-NPEA00275_00-00000020120613AR.rap)
 # Produces, in -Root:
 #   * TokyoJungle.exe        launcher (resolution / full screen screen)
 #   * engine\                recompiled game, ffmpeg.exe, decrypted EBOOT.ELF
@@ -28,7 +30,13 @@ $Repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).ProviderPath
 $Work = Join-Path $Root '.build'
 $Log = Join-Path $Root 'build.log'
 $PinnedRecomp = 'd7fff845aca42b5083791801a01d150f5f0ec18c'
-$ElfSha = '6D253F6429485B43B816FD6884611377626EE95DB5DD9200EA58395C93A0812D'
+# Per release: the title id in PARAM.SFO, the license, the SHA-256 of the decrypted v1.00 EBOOT.
+$Releases = @{
+    US = @{ Id = 'NPUA80523'; Rap = 'UP9000-NPUA80523_00-TOKYOJUNGLE00001.rap'
+            ElfSha = '6D253F6429485B43B816FD6884611377626EE95DB5DD9200EA58395C93A0812D' }
+    EU = @{ Id = 'NPEA00275'; Rap = 'EP9000-NPEA00275_00-00000020120613AR.rap'
+            ElfSha = 'AFD07ED514F7812029E7A12C3C9D843F9F5DDFB008558D7C02BDC3741C4A83F0' }
+}
 New-Item -ItemType Directory -Force -Path $Work | Out-Null
 
 $script:At = 0.0
@@ -98,16 +106,21 @@ if ($GameFolder) {
                        (Test-Path (Join-Path $_.FullName 'PARAM.SFO')) } | Select-Object -First 1
     if (-not $game) { Fail "no folder with USRDIR\EBOOT.BIN and PARAM.SFO in $Root" }
 }
-$sfo = [IO.File]::ReadAllBytes((Join-Path $game.FullName 'PARAM.SFO'))
-if (-not ([Text.Encoding]::ASCII.GetString($sfo)).Contains('NPUA80523')) {
-    Fail "the folder $($game.Name) is not Tokyo Jungle NPUA80523 (the North American release)"
+$sfo = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $game.FullName 'PARAM.SFO')))
+$region = $Releases.Keys | Where-Object { $sfo.Contains($Releases[$_].Id) } | Select-Object -First 1
+if (-not $region) {
+    Fail "the folder $($game.Name) is not Tokyo Jungle NPUA80523 (North America) or NPEA00275 (Europe)"
 }
-# The license: next to BUILD.bat, else in the game folder or next to it.
-$rap = @($Root, $game.FullName, (Split-Path $game.FullName)) | Select-Object -Unique |
-    ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter '*.rap' -ErrorAction SilentlyContinue } |
+$release = $Releases[$region]
+$env:TJ_REGION = $region   # read by the Python steps (scripts/tj_region.py)
+# The license: next to BUILD.bat, else in the game folder or next to it; this release's by name
+# first, so a folder holding both licenses still works.
+$rapDirs = @($Root, $game.FullName, (Split-Path $game.FullName)) | Select-Object -Unique
+$rap = @($release.Rap, '*.rap') | ForEach-Object { $filter = $_
+    $rapDirs | ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter $filter -ErrorAction SilentlyContinue } } |
     Select-Object -First 1
-if (-not $rap) { Fail "the license is missing: put UP9000-NPUA80523_00-TOKYOJUNGLE00001.rap in $Root or in the game folder" }
-Write-Host "    game: $($game.Name)   license: $($rap.Name)"
+if (-not $rap) { Fail "the license is missing: put $($release.Rap) in $Root or in the game folder" }
+Write-Host "    game: $($game.Name) ($($release.Id))   license: $($rap.Name)"
 
 # --- 1. Tools ---------------------------------------------------------------------
 Say 'Checking tools (Python, CMake, Ninja, LLVM, Visual Studio Build Tools, FFmpeg)' 0.03
@@ -190,7 +203,7 @@ function Read-Stamp($path) {
     if (-not $text) { return '' }     # old builds left an empty .tj-patched
     return $text.Trim()
 }
-$Patches = @('ps3recomp-tokyojungle-2026-10-17.patch', 'tj-build-fixes.patch')
+$Patches = @('ps3recomp-tokyojungle-2026-10-17.patch', 'tj-build-fixes.patch', 'tj-region.patch')
 $PatchStamp = ($Patches | ForEach-Object {
     (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $Repo "patches\ps3recomp\$_")).Hash
 }) -join ' '
@@ -219,7 +232,9 @@ $Dec = Join-Path $Work 'decrypt'
 New-Item -ItemType Directory -Force -Path $InDir, $Dec | Out-Null
 $edat = Join-Path $game.FullName 'USRDIR\data\tj.edat'
 $edatBackup = "$edat.original"
-$needElf = -not (Test-Path (Join-Path $InDir 'EBOOT.ELF'))
+$inElf = Join-Path $InDir 'EBOOT.ELF'
+# Decrypt again when input\ holds the other release's EBOOT (or none).
+$needElf = -not (Test-Path $inElf) -or (Get-FileHash $inElf -Algorithm SHA256).Hash -ne $release.ElfSha
 $needEdat = (Get-Item -LiteralPath $edat).Length -ne 22   # the decrypted tj.edat is 22 bytes
 if ($needElf -or $needEdat) {
     Say 'Decrypting the game with your license (RPCS3)' 0.15
@@ -265,8 +280,8 @@ if ($needElf -or $needEdat) {
     }
     $elf = Join-Path $Dec 'EBOOT.elf'
     if (-not (Test-Path $elf)) { Fail 'RPCS3 did not decrypt the EBOOT (is the .rap this game''s license?)' }
-    if ((Get-FileHash $elf -Algorithm SHA256).Hash -ne $ElfSha) {
-        Fail 'the decrypted EBOOT is not the supported one: only NPUA80523 v1.00 without updates works'
+    if ((Get-FileHash $elf -Algorithm SHA256).Hash -ne $release.ElfSha) {
+        Fail "the decrypted EBOOT is not the supported one: only $($release.Id) v1.00 without updates works"
     }
     Copy-Item $elf (Join-Path $InDir 'EBOOT.ELF') -Force
     $plain = Join-Path $Dec 'tj.edat.unedat'
@@ -280,7 +295,7 @@ Copy-Item -LiteralPath (Join-Path $game.FullName 'PARAM.SFO') (Join-Path $InDir 
 $Exe = Join-Path $Repo 'build-clang\tokyojungle.exe'
 $BuiltMark = Join-Path $Repo 'build-clang\.tj-built'
 $Head = [string](git -C $Repo rev-parse HEAD 2>$null)
-$BuildStamp = "$($Head.Trim()) $PatchStamp"
+$BuildStamp = "$($Head.Trim()) $PatchStamp $region"
 $stale = (Read-Stamp $BuiltMark) -ne $BuildStamp
 Push-Location $Repo
 if ($Rebuild -or $stale -or -not (Test-Path $Exe)) {
@@ -298,7 +313,7 @@ if ($Rebuild -or $stale -or -not (Test-Path $Exe)) {
     Run 'tj_lift_spu.py' { & $py scripts\tj_lift_spu.py }
     Run 'fuse_spu_loops.py' { & $py -I scripts\fuse_spu_loops.py --apply }
     Say 'Compiling the game -- 20 to 60 minutes' 0.4
-    Run 'cmake configure' { cmake -B build-clang -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl }
+    Run 'cmake configure' { cmake -B build-clang -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl "-DTJ_REGION=$region" }
     if ($Progress) {
         # Ninja's "[n/total]" lines become progress from 0.4 to 0.95.
         & cmake --build build-clang *>&1 | ForEach-Object {

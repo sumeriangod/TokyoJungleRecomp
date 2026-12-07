@@ -699,13 +699,13 @@ static int tj_title_save_probe_request(const char* mode, const char* root)
     if (!mode || strcmp(mode, "1") != 0) return 0;
     if (!tj_title_save_probe_root_allowed(root)) return -1;
     if (!g_ps3_guest_caller) return -2;
-    if (vm_read32(0x0034C210) != 0x001AC41C ||
+    if (vm_read32(0x0034C210) != TJ_ADDR(0x001AC41C) ||
         vm_read32(0x0034C214) != 0x00359220 ||
         vm_read32(0x003591F8) != 0x0034C248 ||
-        vm_read32(0x0034C248) != 0x001ACEB8 ||
+        vm_read32(0x0034C248) != TJ_ADDR(0x001ACEB8) ||
         vm_read32(0x0034C24C) != 0x00359220) return -3;
     char payload[1200];
-    int n = snprintf(payload, sizeof(payload), "%s/NPUA80523-AUTO-/SYS-DATA", root);
+    int n = snprintf(payload, sizeof(payload), "%s/" TJ_TITLE_ID "-AUTO-/SYS-DATA", root);
     if (n < 0 || n >= (int)sizeof(payload) ||
         GetFileAttributesA(payload) != INVALID_FILE_ATTRIBUTES) return -4;
     /* The save worker serializes memory; it does not initialize a profile.

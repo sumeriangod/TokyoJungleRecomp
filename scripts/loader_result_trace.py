@@ -1,7 +1,11 @@
 """Insert bounded loader-result diagnostics without decoding/reformatting PPU bytes."""
 from pathlib import Path
+import sys
 
-SITES = {
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from tj_region import tr  # noqa: E402  (US addresses below, shifted for TJ_REGION=EU)
+
+SITES = tr({
     "001EF9C0": (
         ("001EF9FC", "000BBCB0"), ("001EFA18", "000D01C0"),
         ("001EFA2C", "00091550"), ("001EFA50", "0019C470"),
@@ -14,7 +18,7 @@ SITES = {
         ("001EFD8C", "000F8CF0"), ("001EFDB8", "00085AF0"),
         ("001EFDE8", "000C9F20"),
     ),
-}
+})
 
 
 def injection(lr, callee, eol):

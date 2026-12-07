@@ -38,14 +38,42 @@
 
 #define MAXP 1024
 
-enum { ID_RES_720 = 101, ID_RES_2K, ID_WINDOWED, ID_FULLSCREEN, ID_SKIP,
+enum { ID_RES_720 = 101, ID_RES_2K, ID_WINDOWED, ID_FULLSCREEN, ID_LANG, ID_SKIP,
        ID_SAVES, ID_LOGS, ID_QUIT, ID_PLAY, ID_LAST };
 
 typedef struct {
     int two_k;       /* 0: 1280x720, 1: 2560x1440 */
     int fullscreen;  /* 0: window, 1: borderless full screen */
     int skip;        /* 1: start directly next time */
+    int language;    /* PS3 system language (CELL_SYSUTIL_LANG_*), -1: not chosen yet */
 } Settings;
+
+/* The game's language folders (USRDIR\data\lang\<code>, named after the text files inside:
+ * IT holds clg_txtITA.pac) and the PS3 system language that makes the game pick each one.
+ * The launcher lists only the folders the player's copy has. */
+typedef struct { const wchar_t* code; const wchar_t* name; int ps3; WORD win; } Language;
+static const Language g_all_langs[] = {
+    { L"EN", L"English",                 1,  LANG_ENGLISH },    /* North America */
+    { L"UK", L"English",                 18, LANG_ENGLISH },    /* Europe */
+    { L"FR", L"Fran\x00E7" L"ais",       2,  LANG_FRENCH },
+    { L"FC", L"Fran\x00E7" L"ais",       2,  LANG_FRENCH },     /* French (Canada) */
+    { L"GE", L"Deutsch",                 4,  LANG_GERMAN },
+    { L"IT", L"Italiano",                5,  LANG_ITALIAN },
+    { L"SP", L"Espa\x00F1" L"ol",        3,  LANG_SPANISH },
+    { L"SU", L"Espa\x00F1" L"ol",        3,  LANG_SPANISH },    /* Latin American */
+    { L"DU", L"Nederlands",              6,  LANG_DUTCH },
+    { L"PR", L"Portugu\x00EA" L"s",      7,  LANG_PORTUGUESE },
+    { L"PU", L"Portugu\x00EA" L"s",      17, LANG_PORTUGUESE }, /* Brazilian */
+    { L"RU", L"\x0420\x0443\x0441\x0441\x043A\x0438\x0439", 8, LANG_RUSSIAN },
+    { L"FI", L"Suomi",                   12, LANG_FINNISH },
+    { L"SW", L"Svenska",                 13, LANG_SWEDISH },
+    { L"DA", L"Dansk",                   14, LANG_DANISH },
+    { L"NO", L"Norsk",                   15, LANG_NORWEGIAN },
+    { L"PO", L"Polski",                  16, LANG_POLISH },
+};
+#define MAX_LANGS (sizeof g_all_langs / sizeof g_all_langs[0])
+static const Language* g_langs[MAX_LANGS];  /* the ones in the game folder */
+static int g_lang_count;
 
 static wchar_t g_base[MAXP];
 static wchar_t g_ini[MAXP];
@@ -88,12 +116,50 @@ static void load_settings(void) {
     g_settings.two_k = GetPrivateProfileIntW(L"video", L"resolution_2k", 0, g_ini) != 0;
     g_settings.fullscreen = GetPrivateProfileIntW(L"video", L"fullscreen", 0, g_ini) != 0;
     g_settings.skip = GetPrivateProfileIntW(L"launcher", L"dont_ask", 0, g_ini) != 0;
+    g_settings.language = GetPrivateProfileIntW(L"game", L"language", -1, g_ini);
 }
 
 static void save_settings(void) {
     WritePrivateProfileStringW(L"video", L"resolution_2k", g_settings.two_k ? L"1" : L"0", g_ini);
     WritePrivateProfileStringW(L"video", L"fullscreen", g_settings.fullscreen ? L"1" : L"0", g_ini);
     WritePrivateProfileStringW(L"launcher", L"dont_ask", g_settings.skip ? L"1" : L"0", g_ini);
+    if (g_settings.language >= 0) {
+        wchar_t v[8];
+        swprintf(v, 8, L"%d", g_settings.language);
+        WritePrivateProfileStringW(L"game", L"language", v, g_ini);
+    }
+}
+
+static int lang_index(void) {
+    for (int i = 0; i < g_lang_count; i++)
+        if (g_langs[i]->ps3 == g_settings.language) return i;
+    return -1;
+}
+
+/* Lists the language folders of the game and makes sure a listed one is chosen: the saved
+ * one, else Windows' display language, else English, else the first. */
+static void find_languages(const wchar_t* game) {
+    wchar_t dir[MAXP];
+    g_lang_count = 0;
+    for (size_t i = 0; i < MAX_LANGS; i++) {
+        swprintf(dir, MAXP, L"%ls\\USRDIR\\data\\lang\\%ls", game, g_all_langs[i].code);
+        if (exists(dir)) g_langs[g_lang_count++] = &g_all_langs[i];
+    }
+    if (!g_lang_count || lang_index() >= 0) return;
+    const WORD ui = PRIMARYLANGID(GetUserDefaultUILanguage());
+    const Language* pick = g_langs[0];
+    for (int i = g_lang_count - 1; i >= 0; i--)
+        if (g_langs[i]->win == LANG_ENGLISH) pick = g_langs[i];
+    for (int i = 0; i < g_lang_count; i++)
+        if (g_langs[i]->win == ui) { pick = g_langs[i]; break; }
+    g_settings.language = pick->ps3;
+}
+
+static void step_language(int dir) {
+    if (g_lang_count < 2) return;
+    int i = lang_index();
+    i = ((i < 0 ? 0 : i) + dir + g_lang_count) % g_lang_count;
+    g_settings.language = g_langs[i]->ps3;
 }
 
 /* ---- settings window ---------------------------------------------------- */
@@ -112,16 +178,16 @@ static int g_dpi = 96;
 
 /* Layout in 96-DPI pixels. */
 enum { WIN_W = 560, MARGIN = 28, BANNER_H = 200, GAP = 10, TOGGLE_H = 38, BUTTON_H = 40,
-       LABEL_H = 22, RES_HINT_H = 40, DISPLAY_HINT_H = 20, SKIP_H = 28 };
+       LABEL_H = 22, RES_HINT_H = 40, DISPLAY_HINT_H = 20, LANG_HINT_H = 20, SKIP_H = 28 };
 
-static HFONT g_f_title, g_f_sub, g_f_label, g_f_button, g_f_play, g_f_hint;
+static HFONT g_f_title, g_f_sub, g_f_label, g_f_button, g_f_play, g_f_hint, g_f_arrow;
 static HBRUSH g_bg;
 static HBITMAP g_banner;
 static HWND g_hot;   /* button under the mouse */
-static int g_y_res, g_y_display;
+static int g_y_res, g_y_display, g_y_lang;
 
 static const wchar_t* const g_names[ID_LAST - ID_RES_720] = {
-    L"1280 \x00D7 720", L"2560 \x00D7 1440", L"Window", L"Full screen",
+    L"1280 \x00D7 720", L"2560 \x00D7 1440", L"Window", L"Full screen", L"Language",
     L"Start the game directly next time (hold Shift to see this window)",
     L"Saves", L"Logs", L"Quit", L"Play",
 };
@@ -146,10 +212,16 @@ static int is_on(int id) {
 static void refresh_choices(HWND hwnd) {
     for (int id = ID_RES_720; id <= ID_SKIP; id++) {
         wchar_t text[160];
-        const wchar_t* state = id == ID_SKIP ? (is_on(id) ? L", on" : L", off")
-                                             : (is_on(id) ? L", selected" : L"");
-        swprintf(text, 160, L"%ls%ls", g_names[id - ID_RES_720], state);
         HWND b = GetDlgItem(hwnd, id);
+        if (!b) continue;  /* no language button when the copy has one language */
+        if (id == ID_LANG) {
+            const int i = lang_index();
+            swprintf(text, 160, L"Language: %ls", i >= 0 ? g_langs[i]->name : L"");
+        } else {
+            const wchar_t* state = id == ID_SKIP ? (is_on(id) ? L", on" : L", off")
+                                                 : (is_on(id) ? L", selected" : L"");
+            swprintf(text, 160, L"%ls%ls", g_names[id - ID_RES_720], state);
+        }
         SetWindowTextW(b, text);
         InvalidateRect(b, NULL, FALSE);
     }
@@ -248,6 +320,11 @@ static void paint(HWND hwnd, HDC dc) {
     text_at(mem, g_f_label, C_DIM, m, g_y_display, w, S(18), L"DISPLAY", DT_LEFT | DT_SINGLELINE);
     text_at(mem, g_f_hint, C_DIM, m, g_y_display + S(LABEL_H + TOGGLE_H + 8), w, S(DISPLAY_HINT_H),
             L"Full screen fills the monitor without changing its resolution.", DT_LEFT | DT_SINGLELINE);
+    if (g_lang_count > 1) {
+        text_at(mem, g_f_label, C_DIM, m, g_y_lang, w, S(18), L"LANGUAGE", DT_LEFT | DT_SINGLELINE);
+        text_at(mem, g_f_hint, C_DIM, m, g_y_lang + S(LABEL_H + TOGGLE_H + 8), w, S(LANG_HINT_H),
+                L"The languages your copy of the game has.", DT_LEFT | DT_SINGLELINE);
+    }
 
     BitBlt(dc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
     SelectObject(mem, old);
@@ -298,6 +375,21 @@ static void draw_button(const DRAWITEMSTRUCT* d) {
         SelectObject(mem, g_f_hint);
         SetTextColor(mem, C_TEXT);
         DrawTextW(mem, name, -1, &t, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+    } else if (id == ID_LANG) {
+        /* A selector: the language in the middle, arrows at the ends (each half steps). */
+        const int i = lang_index();
+        fill_round(mem, &r, hot || down ? C_PANEL_HOT : C_PANEL, hot || down ? C_PANEL_HOT : C_PANEL, S(10));
+        SelectObject(mem, g_f_button);
+        SetTextColor(mem, C_TEXT);
+        DrawTextW(mem, i >= 0 ? g_langs[i]->name : L"", -1, &r,
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        RECT a = r;
+        a.left += S(16);
+        a.right -= S(16);
+        SetTextColor(mem, C_ACCENT);
+        SelectObject(mem, g_f_arrow);
+        DrawTextW(mem, L"\x2039", -1, &a, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        DrawTextW(mem, L"\x203A", -1, &a, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     } else {
         const int accent = id == ID_PLAY || is_on(id);
         COLORREF fill = accent ? (hot || down ? C_ACCENT_HOT : C_ACCENT)
@@ -344,6 +436,17 @@ static LRESULT CALLBACK button_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT
     case WM_SETCURSOR:
         SetCursor(LoadCursorW(NULL, IDC_HAND));
         return TRUE;
+    case WM_GETDLGCODE:  /* the language selector takes Left/Right */
+        if (GetDlgCtrlID(h) == ID_LANG)
+            return DefSubclassProc(h, msg, wp, lp) | DLGC_WANTARROWS;
+        break;
+    case WM_KEYDOWN:
+        if (GetDlgCtrlID(h) == ID_LANG && (wp == VK_LEFT || wp == VK_RIGHT)) {
+            step_language(wp == VK_LEFT ? -1 : 1);
+            refresh_choices(GetParent(h));
+            return 0;
+        }
+        break;
     }
     return DefSubclassProc(h, msg, wp, lp);
 }
@@ -369,7 +472,14 @@ static int layout(HWND hwnd) {
     y += LABEL_H;
     add(hwnd, ID_WINDOWED, MARGIN, y, half, TOGGLE_H);
     add(hwnd, ID_FULLSCREEN, MARGIN + half + GAP, y, half, TOGGLE_H);
-    y += TOGGLE_H + 8 + DISPLAY_HINT_H + 16;
+    y += TOGGLE_H + 8 + DISPLAY_HINT_H + 14;
+    if (g_lang_count > 1) {
+        g_y_lang = S(y);
+        y += LABEL_H;
+        add(hwnd, ID_LANG, MARGIN, y, WIN_W - 2 * MARGIN, TOGGLE_H);
+        y += TOGGLE_H + 8 + LANG_HINT_H + 14;
+    }
+    y += 2;
     add(hwnd, ID_SKIP, MARGIN, y, WIN_W - 2 * MARGIN, SKIP_H);
     y += SKIP_H + 22;
     add(hwnd, ID_SAVES, MARGIN, y, 92, BUTTON_H);
@@ -411,6 +521,17 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         case ID_RES_2K:     g_settings.two_k = 1; break;
         case ID_WINDOWED:   g_settings.fullscreen = 0; break;
         case ID_FULLSCREEN: g_settings.fullscreen = 1; break;
+        case ID_LANG: {
+            /* A click on the left half steps back; Space and the right half step forward. */
+            RECT r;
+            POINT p;
+            HWND b = (HWND)lp;
+            GetClientRect(b, &r);
+            GetCursorPos(&p);
+            ScreenToClient(b, &p);
+            step_language(PtInRect(&r, p) && p.x < r.right / 2 ? -1 : 1);
+            break;
+        }
         case ID_SKIP:       g_settings.skip = !g_settings.skip; break;
         case ID_SAVES:      open_folder(g_saves); break;
         case ID_LOGS:       open_folder(g_logs); break;
@@ -448,6 +569,7 @@ static int show_settings(HINSTANCE inst) {
     g_f_button = font(15, FW_SEMIBOLD, L"Segoe UI Semibold");
     g_f_play = font(17, FW_BOLD, L"Segoe UI");
     g_f_hint = font(13, FW_NORMAL, L"Segoe UI");
+    g_f_arrow = font(26, FW_BOLD, L"Segoe UI");
     g_bg = CreateSolidBrush(C_BG);
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     g_banner = load_banner(g_art, S(WIN_W), S(BANNER_H));
@@ -478,7 +600,7 @@ static int show_settings(HINSTANCE inst) {
             DispatchMessageW(&msg);
         }
     }
-    HFONT fonts[] = { g_f_title, g_f_sub, g_f_label, g_f_button, g_f_play, g_f_hint };
+    HFONT fonts[] = { g_f_title, g_f_sub, g_f_label, g_f_button, g_f_play, g_f_hint, g_f_arrow };
     for (size_t i = 0; i < sizeof fonts / sizeof fonts[0]; i++) DeleteObject(fonts[i]);
     if (g_banner) DeleteObject(g_banner);
     return g_play;
@@ -598,7 +720,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
     if (is_absolute(game_dir)) wcscpy(game, game_dir);
     else join(game, g_base, game_dir);
     join(tmp, game, L"USRDIR");
-    if (!exists(tmp)) return fail(L"The extracted game folder (NPUA80523 with USRDIR inside) is missing:", game);
+    if (!exists(tmp)) return fail(L"The extracted game folder (with USRDIR inside) is missing:", game);
 
     wchar_t cache[MAXP], controls[MAXP], out_log[MAXP], err_log[MAXP];
     join(g_saves, engine, L"savedata");
@@ -606,6 +728,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
     join(controls, engine, L"controls.ini");
     join(g_logs, g_base, L"logs");
     join(g_art, game, L"PIC1.PNG");
+    find_languages(game);
 
     if (!arg_play && !arg_2k && !arg_full && (!g_settings.skip || shift)) {
         if (!show_settings(inst)) return 0;
@@ -660,6 +783,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
     }
     if (g_settings.fullscreen)
         SetEnvironmentVariableW(L"TJ_WINDOW_MODE", L"borderless");
+    if (g_settings.language >= 0) {  /* read by the game's cellSysutilGetSystemParamInt */
+        wchar_t v[8];
+        swprintf(v, 8, L"%d", g_settings.language);
+        SetEnvironmentVariableW(L"TJ_SYSTEM_LANGUAGE", v);
+    }
 
     /* Start the game with the engine folder as working directory and wait. */
     wchar_t cmd[MAXP + 4];

@@ -23,11 +23,13 @@ import re, struct, sys
 import os
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'ps3recomp', 'tools'))
 from nid_database import get_default_db
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from tj_region import addr  # noqa: E402
 
 ELF = 'input/EBOOT.ELF'
 SRC = 'src/hle_imports.h'
 DESC_MAGIC = 0x2C000001
-NAME_LO, NAME_HI = 0x0025FD20, 0x0025FE9C
+NAME_LO, NAME_HI = addr(0x0025FD20), addr(0x0025FE9C)  # the import module name strings
 
 # HLE_ADDR_<suffix> -> the library function it implements.
 HANDLERS = {
@@ -137,7 +139,7 @@ def main():
     descs = 0
     # The descriptors sit in the read-only (code) segment, alongside the module
     # name table, not in .data.
-    for lo, hi in ((0x00010000, 0x00336268), (0x00340000, 0x003BED80)):
+    for lo, hi in ((va, va + fsz) for va, _, fsz in segs):
         va = lo
         while va < hi - 0x2C:
             if rd32(va) != DESC_MAGIC or not (NAME_LO <= rd32(va + 0x10) < NAME_HI):

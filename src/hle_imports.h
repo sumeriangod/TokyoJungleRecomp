@@ -450,7 +450,8 @@ static void hle_sysutil_get_param_int(ppu_context* ctx) {
     uint32_t val_ea = (uint32_t)ctx->gpr[4];
     int32_t val = 0;
     switch (id) {
-        case 0x101: val = 1; break;  // CELL_SYSUTIL_SYSTEMPARAM_ID_LANG (English)
+        case 0x101: val = 1; break;  // (kept as it was; the language id is 0x111 below)
+        case 0x111: val = tj_system_language(); break;  // CELL_SYSUTIL_SYSTEMPARAM_ID_LANG
         case 0x102: val = 0; break;  // CELL_SYSUTIL_SYSTEMPARAM_ID_ENTER_BUTTON_ASSIGN
         default: break;
     }
@@ -546,11 +547,11 @@ static void hle_game_content_permit(ppu_context* ctx) {
     uint32_t ci_ea = (uint32_t)ctx->gpr[3];
     uint32_t ud_ea = (uint32_t)ctx->gpr[4];
     if (ci_ea) {
-        const char* path = "/dev_hdd0/game/NPUA80523";
+        const char* path = "/dev_hdd0/game/" TJ_TITLE_ID;
         memcpy(vm_base + ci_ea, path, strlen(path) + 1);
     }
     if (ud_ea) {
-        const char* path = "/dev_hdd0/game/NPUA80523/USRDIR";
+        const char* path = "/dev_hdd0/game/" TJ_TITLE_ID "/USRDIR";
         memcpy(vm_base + ud_ea, path, strlen(path) + 1);
     }
     ctx->gpr[3] = 0;

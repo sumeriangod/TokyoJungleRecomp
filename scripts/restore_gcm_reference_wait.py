@@ -5,12 +5,15 @@ import hashlib
 import struct
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from tj_region import addr, tr  # noqa: E402  (US addresses below, shifted for TJ_REGION=EU)
+
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = Path(__file__).resolve().parents[2] / "ps3recomp" / "tools"
 ELF = Path(__file__).resolve().parents[1] / "input" / "EBOOT.ELF"
-START, END = 0x1F8C4C, 0x1F8CCC
+START, END = addr(0x1F8C4C), addr(0x1F8CCC)
 ORIGINAL_HASH = "bfb0087c4e776fa9130330322ce845cf4af569c53fa764d6f660753a536d36fa"
-STUB = b"void func_001F8C4C(ppu_context* ctx) { /* OVERRIDE: lv2 wait-for-state spin (sys_timer_usleep + poll) */ ctx->gpr[3] = 0; }"
+STUB = tr(b"void func_001F8C4C(ppu_context* ctx) { /* OVERRIDE: lv2 wait-for-state spin (sys_timer_usleep + poll) */ ctx->gpr[3] = 0; }")
 
 
 def restored_function():
@@ -31,16 +34,16 @@ def restored_function():
     lifter = PPULifter()
     lifter.toc_base = 0x359220
     function = lifter.lift_function(disassemble_bytes(code, START), START, END)
-    if function.calls != [0x1F8CCC, 0x1F8BF4, 0x25DD40]:
+    if function.calls != [addr(0x1F8CCC), addr(0x1F8BF4), addr(0x25DD40)]:
         raise RuntimeError("Unexpected GCM reference-wait callees")
-    return ("void func_001F8C4C(ppu_context* ctx) {\n" +
+    return (tr("void func_001F8C4C(ppu_context* ctx) {\n") +
             "\n".join(function.body_lines) + "\n}").encode()
 
 
 def repair(path, apply=False):
     path = Path(path)
     original = path.read_bytes()
-    signature = b"void func_001F8C4C(ppu_context* ctx) {"
+    signature = tr(b"void func_001F8C4C(ppu_context* ctx) {")
     if signature not in original:
         return 0
     if original.count(signature) != 1:
@@ -53,8 +56,8 @@ def repair(path, apply=False):
         end = original.find(newline + b"}", start) + len(newline) + 1
         # A fresh lift already has the fence. Never replace another edited body.
         body = original[start:end]
-        required = (b"func_001F8CCC(ctx)", b"func_001F8BF4(ctx)",
-                    b"func_0025DD40(ctx)", b"lv2_syscall(ctx)", b"loc_001F8C98:")
+        required = tr((b"func_001F8CCC(ctx)", b"func_001F8BF4(ctx)",
+                       b"func_0025DD40(ctx)", b"lv2_syscall(ctx)", b"loc_001F8C98:"))
         if not all(part in body for part in required):
             raise RuntimeError("Unrecognized reference-wait body; no changes made")
         return 0

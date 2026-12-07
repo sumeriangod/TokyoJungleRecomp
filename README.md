@@ -19,19 +19,24 @@ from your own copy, and this fork makes that a double-click.
 
 ## Quick start
 
-You need Windows 10/11 (64-bit), about 10 GB free, and **your own copy** of Tokyo Jungle
-(NA, `NPUA80523`) with its license file.
+You need Windows 10/11 (64-bit), about 10 GB free, and **your own copy** of Tokyo Jungle with its
+license file: the North American (`NPUA80523`) or the European (`NPEA00275`) PSN release, v1.00
+(without the 1.01 update).
 
 1. Make a new folder and put these three things in it:
 
    ```
    📁 My Tokyo Jungle
    ├── BUILD.bat                                   ← from the Releases page
-   ├── 📁 NPUA80523                                ← your extracted game (any name)
+   ├── 📁 NPUA80523 or NPEA00275                   ← your extracted game (any name)
    │   ├── PARAM.SFO
    │   └── 📁 USRDIR  (EBOOT.BIN, data\ ...)
-   └── UP9000-NPUA80523_00-TOKYOJUNGLE00001.rap    ← your license
+   └── your license:
+         UP9000-NPUA80523_00-TOKYOJUNGLE00001.rap  (North America)
+         EP9000-NPEA00275_00-00000020120613AR.rap  (Europe)
    ```
+
+   The build finds out which release it is from `PARAM.SFO`.
 
 2. Double-click **`BUILD.bat`** and wait. The first build takes **30–60 minutes**.
 3. Open **`TokyoJungle.exe`**, pick the resolution and window mode, and play.
@@ -71,6 +76,7 @@ its decrypted contents (the original is kept as `tj.edat.original`).
 |---|---|
 | **Resolution** | 1280×720 (the PS3's, lighter) · 2560×1440 (2K, sharper; on a 1080p screen it acts as supersampling) |
 | **Display** | Window · Full screen (any monitor) |
+| **Language** | The languages your copy has: English, French, Spanish, Portuguese (North America); English, French, German, Italian, Spanish, Dutch, Portuguese, Russian, Finnish, Swedish, Danish, Norwegian, Polish (Europe). Starts on your Windows language when the game has it. |
 | **Start the game directly next time** | Skips the window. Hold **Shift** while opening it to see the window again. |
 | **Saves** · **Logs** | Open the saves folder (`engine\savedata`) and the logs of the last session (`logs\`). |
 
@@ -127,8 +133,8 @@ finishes first.
 |---|---|
 | `BUILD.bat` stops with an error | Read the last lines of `build.log`. Run `BUILD.bat` again after fixing it; finished steps are skipped. |
 | "no folder with USRDIR\EBOOT.BIN" | The game folder must sit **directly** in the same folder as `BUILD.bat`. |
-| "RPCS3 did not decrypt the EBOOT" | The `.rap` isn't this game's license (`UP9000-NPUA80523_00-TOKYOJUNGLE00001`). |
-| "the decrypted EBOOT is not the supported one" | A different game version; only the NA release (`NPUA80523`, v1.00) is supported. |
+| "RPCS3 did not decrypt the EBOOT" | The `.rap` isn't this copy's license (`UP9000-NPUA80523_00-TOKYOJUNGLE00001` or `EP9000-NPEA00275_00-00000020120613AR`). |
+| "the decrypted EBOOT is not the supported one" | A different game version: only v1.00 of `NPUA80523` or `NPEA00275` is supported, without the 1.01 update. |
 | Movies are skipped | `engine\ffmpeg.exe` is missing; run `BUILD.bat` again. |
 | The controller does nothing | Click the game window once (input only goes to the focused window). |
 | Anything else | Logs of the last session are in `logs\stdout.log` and `logs\stderr.log`. |
@@ -175,6 +181,11 @@ newer ps3recomp tools and steps than the README listed. This fork scripts all of
   (without `cellSailPlayerInitialize2` the movies show a white screen).
 - `src/recomp_bridge.h`: room for all 554 HLE handlers (the limit was 512).
 - `tools/launcher/launcher.c`: the launcher; `scripts/tj_build_all.ps1`: the build.
+- The European release: `scripts/tj_region.py` and `src/tj_region.h` shift the port's hand-written
+  North American addresses to the European EBOOT (same program, parts of the code and read-only
+  data moved); `scripts/region_map.py check` verifies every one of them against both EBOOTs.
+  The game's language is the PS3 system language the launcher passes (`TJ_SYSTEM_LANGUAGE`,
+  read by `cellSysutilGetSystemParamInt`; `patches/ps3recomp/tj-region.patch`).
 
 </details>
 
@@ -190,9 +201,11 @@ git clone <this repository> tokyojungle
 cd ps3recomp && git checkout d7fff845aca42b5083791801a01d150f5f0ec18c
 git apply ../tokyojungle/patches/ps3recomp/ps3recomp-tokyojungle-2026-10-17.patch
 git apply ../tokyojungle/patches/ps3recomp/tj-build-fixes.patch
+git apply ../tokyojungle/patches/ps3recomp/tj-region.patch
 cd ../tokyojungle
 pip install -r requirements.txt
 cp /path/to/EBOOT.ELF /path/to/PARAM.SFO input/
+export TJ_REGION=EU   # only for the European release (NPEA00275); also add -DTJ_REGION=EU to cmake
 python scripts/analyze.py
 python scripts/fix_import_slots.py
 python scripts/tj_split_fixups.py
@@ -216,8 +229,8 @@ More: [docs/TESTING.md](docs/TESTING.md) (play-test log), [docs/HISTORY-2026-09.
 | Region | ID | Format | Supported |
 |--------|----|--------|-----------|
 | NA (Digital) | NPUA80523 | PSN | **Yes (tested)** |
+| EU (Digital) | NPEA00275 | PSN | **Yes (tested: Italian, Survival)** |
 | JP (Disc) | BCAS20219 | Blu-ray | No |
-| EU (Digital) | NPEA00421 | PSN | No |
 
 ## Credits and legal
 

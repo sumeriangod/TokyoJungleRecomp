@@ -12,6 +12,10 @@ import json
 from pathlib import Path
 import re
 import struct
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from tj_region import tr  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = Path(__file__).with_name("vector_compare_record.json")
@@ -134,7 +138,10 @@ def prepare_patches(files, manifest=None):
     manifest = manifest or json.loads(MANIFEST.read_text())
     validate_manifest(manifest)
     sources, sites = collect_sources(files)
-    entries = manifest["entries"]
+    # The manifest was made from the US EBOOT: its function and pc addresses, in the
+    # release being built (TJ_REGION).
+    entries = [dict(e, signature=[tr(e["signature"][0])] + e["signature"][1:], pc=tr(e["pc"]))
+               for e in manifest["entries"]]
     if len(sites) != len(entries):
         raise ValueError("generated compare count changed; refusing partial repair")
     changes = collections.defaultdict(list)

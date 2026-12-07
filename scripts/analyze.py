@@ -81,10 +81,9 @@ def check_prerequisites() -> bool:
         print("You must provide a decrypted ELF from your own copy of Tokyo Jungle.")
         print("Use RPCS3's built-in decryption or another tool to decrypt EBOOT.BIN -> EBOOT.ELF")
         print()
-        print("Expected game IDs:")
+        print("Supported releases (v1.00, no update):")
         print("  NPUA80523 (NA Digital)")
-        print("  BCAS20219 (JP Disc)")
-        print("  NPEA00421 (EU Digital)")
+        print("  NPEA00275 (EU Digital; set TJ_REGION=EU)")
         return False
 
     # Check file size sanity (PS3 ELFs are typically several MB)

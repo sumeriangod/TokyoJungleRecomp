@@ -2975,7 +2975,7 @@ int main(int argc, char* argv[])
          * mapping sent those to the default gamedata/dev_bdvd/ prefix, where
          * nothing exists. */
         cellfs_add_path_mapping("/dev_bdvd/PS3_GAME/", "");
-        cellfs_add_path_mapping("/dev_hdd0/game/NPUA80523/", "");
+        cellfs_add_path_mapping("/dev_hdd0/game/" TJ_TITLE_ID "/", "");
         cellfs_add_path_mapping("/app_home/", "");
         cellGame_init_from_paramsfo("input/PARAM.SFO");
         printf("[TJ] VFS root=\"%s\" (package/disc roots configured)\n", vfs);

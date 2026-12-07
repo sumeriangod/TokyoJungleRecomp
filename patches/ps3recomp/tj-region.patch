@@ -1,0 +1,12 @@
+diff --git a/libs/system/cellSysutil.c b/libs/system/cellSysutil.c
+--- a/libs/system/cellSysutil.c
++++ b/libs/system/cellSysutil.c
+@@ -173,7 +173,7 @@ s32 cellSysutilGetSystemParamInt(s32 id, s32* value)
+     s32 v = 0;
+     switch (id) {
+     case CELL_SYSUTIL_SYSTEMPARAM_ID_LANG:
+-        v = CELL_SYSUTIL_LANG_ENGLISH_US;
++        v = tj_system_language(); /* the launcher's choice: tokyojungle src/tj_region.h */
+         break;
+     case CELL_SYSUTIL_SYSTEMPARAM_ID_ENTER_BUTTON_ASSIGN:
+         v = CELL_SYSUTIL_ENTER_BUTTON_ASSIGN_CROSS;

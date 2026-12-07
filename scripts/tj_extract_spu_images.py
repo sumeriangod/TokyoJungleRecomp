@@ -15,8 +15,11 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 ELF = ROOT / "input" / "EBOOT.ELF"
 OUT = ROOT / "generated" / "spu_images"
+sys.path.insert(0, str(ROOT / "scripts"))
+from tj_region import addr  # noqa: E402
 
-# name -> (file offset in EBOOT.ELF, size)
+# name -> (file offset in the US EBOOT.ELF, size). The first segment maps file offset N to
+# address 0x10000 + N, so the release being built has the image at addr(0x10000 + N) - 0x10000.
 IMAGES = {
     "animationjob16": (0x29E900, 40896), "geometryjob17": (0x2A8900, 48032),
     "socjob13": (0x2B4500, 6352),        "survivaljob18": (0x2B5E00, 4544),
@@ -47,6 +50,7 @@ def main():
     elf = ELF.read_bytes()
     OUT.mkdir(parents=True, exist_ok=True)
     for name, (offset, size) in IMAGES.items():
+        offset = addr(0x10000 + offset) - 0x10000
         data = elf[offset:offset + size]
         fp = fnv1a64(data)
         if fp != expected[name.lower()]:

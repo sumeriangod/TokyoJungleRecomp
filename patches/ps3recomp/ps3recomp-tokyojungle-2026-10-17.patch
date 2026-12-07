@@ -60769,7 +60769,7 @@ index 7c83dca..082f43e 100644
 +static bool tj_pad_read_input_snapshot(ppu_context* ctx, tj_pad_input_snapshot* out)
 +{
 +    if (!ctx || !out || !vm_base ||
-+        (ctx->lr != 0x001F7248 && ctx->lr != 0x001F7620 && ctx->lr != 0x001F7640))
++        (ctx->lr != TJ_ADDR(0x001F7248) && ctx->lr != TJ_ADDR(0x001F7620) && ctx->lr != TJ_ADDR(0x001F7640)))
 +        return false;
 +    const uint32_t object = (uint32_t)ctx->gpr[30];
 +    const uint32_t data_ea = (uint32_t)ctx->gpr[4];
@@ -73617,7 +73617,7 @@ index 13ce419..772b4c0 100644
 +#endif
 +    if (enabled < 0)
 +        enabled = getenv("TJ_LOADING_WAIT_TRACE") ? 1 : 0;
-+    if (!enabled || usec != 100 || (uint32_t)ctx->lr != 0x00213A2C)
++    if (!enabled || usec != 100 || (uint32_t)ctx->lr != TJ_ADDR(0x00213A2C))
 +        return;
 +
 +    const uint32_t task = (uint32_t)ctx->gpr[31];
