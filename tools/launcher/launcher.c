@@ -141,7 +141,7 @@ static const char k_setup_ps1[] =
     "    & powershell.exe @a\r\n"
     "    exit $LASTEXITCODE\r\n"
     "}\r\n"
-    "$repo = if ($env:TJ_REPO) { $env:TJ_REPO } else { 'https://github.com/sumeriangod/tokyojungle.git' }\r\n"
+    "$repo = if ($env:TJ_REPO) { $env:TJ_REPO } else { 'https://github.com/sumeriangod/TokyoJungleRecomp.git' }\r\n"
     "function Stop-Setup($t) {\r\n"
     "    Write-Host \"progress 0 ERROR: $t\"\r\n"
     "    Add-Content -LiteralPath $log -Value \"ERROR: $t\"\r\n"
@@ -519,7 +519,7 @@ static void paint_setup(HDC mem, int m, int w) {
                  s / 60, s % 60);
         color = C_TEXT;
     } else if (g_update) {
-        swprintf(status, 700, L"This version of Tokyo Jungle Recompiled needs the game built again. "
+        swprintf(status, 700, L"This version of Tokyo Jungle Recomp needs the game built again. "
                  L"Your saves and settings stay.");
     } else {
         swprintf(status, 700, L"The first build takes 30\x2013" L"60 minutes. You can use the PC "

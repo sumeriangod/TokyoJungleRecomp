@@ -1,4 +1,4 @@
-# Tokyo Jungle Recompiled -- full automatic build. TokyoJungle.exe (the launcher) downloads
+# Tokyo Jungle Recomp -- full automatic build. TokyoJungle.exe (the launcher) downloads
 # this repository at its own commit into .build\tokyojungle and runs this script from there.
 #
 # Needs only, in -Root:

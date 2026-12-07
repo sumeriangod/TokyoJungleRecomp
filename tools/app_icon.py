@@ -1,4 +1,4 @@
-"""Tokyo Jungle Recompiled app icon (original art, no game assets): a cream paw print whose main pad
+"""Tokyo Jungle Recomp app icon (original art, no game assets): a cream paw print whose main pad
 holds a ruined city skyline, on the launcher's green. Drawn at 1024 px and scaled down for each size.
 Needs Pillow (pip install pillow); only run it to change the icon, the build uses the files it wrote.
 Usage: python tools/app_icon.py   (writes assets/app-icon.ico and assets/app-icon.png, 256 px)"""

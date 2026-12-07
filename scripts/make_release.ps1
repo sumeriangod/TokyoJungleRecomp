@@ -1,9 +1,9 @@
-# Tokyo Jungle Recompiled -- release zip for GitHub Releases and RecompLauncher.
+# Tokyo Jungle Recomp -- release zip for GitHub Releases and RecompLauncher.
 #
 #   powershell -File scripts\make_release.ps1 -Version v0.2.0 -Zig <dir> -Python <dir> `
 #       -Packages <site-packages> -CMake <dir> -Ninja <ninja.exe> [-FFmpeg <ffmpeg.exe>]
 #
-# Makes dist\TokyoJungle-Recompiled-<version>-Windows-x64.zip with, at the top:
+# Makes dist\TokyoJungle-Recomp-<version>-Windows-x64.zip with, at the top:
 #   TokyoJungle.exe        the launcher (compiled here with zig, TJ_COMMIT = this commit)
 #   recomplauncher.json, LICENSE, THIRD-PARTY.txt
 #   source\tokyojungle\    this commit (git archive) and COMMIT
@@ -112,8 +112,8 @@ Remove-Item (Join-Path $Stage 'TokyoJungle.pdb') -ErrorAction SilentlyContinue  
 foreach ($f in 'recomplauncher.json', 'LICENSE') { Copy-Item (Join-Path $Src $f) $Stage }
 Get-Content -Raw (Join-Path $Stage 'recomplauncher.json') | ConvertFrom-Json | Out-Null   # must parse
 @"
-Tokyo Jungle Recompiled $Version -- third-party software in this zip
-https://github.com/sumeriangod/tokyojungle (MIT, see LICENSE)
+Tokyo Jungle Recomp $Version -- third-party software in this zip
+https://github.com/sumeriangod/TokyoJungleRecomp (MIT, see LICENSE)
 
 source\ps3recomp   ps3recomp, MIT (source\ps3recomp\LICENSE), github.com/sp00nznet/ps3recomp,
                    with this project's patches (source\tokyojungle\patches\ps3recomp)
@@ -128,7 +128,7 @@ tools\ninja.exe    Ninja, Apache-2.0, ninja-build.org
 $(if ($FFmpeg) { "tools\ffmpeg.exe   FFmpeg, GPL (gyan.dev build), source at ffmpeg.org and github.com/GyanD/codexffmpeg" })
 "@ | Set-Content -LiteralPath (Join-Path $Stage 'THIRD-PARTY.txt') -Encoding ASCII
 
-$zip = Join-Path $Dist "TokyoJungle-Recompiled-$Version-Windows-x64.zip"
+$zip = Join-Path $Dist "TokyoJungle-Recomp-$Version-Windows-x64.zip"
 if (Test-Path $zip) { Remove-Item -Force $zip }
 $top = (Get-ChildItem -LiteralPath $Stage).Name   # Windows' tar doesn't expand *
 tar -a -c -f $zip -C $Stage @top                  # it writes zip; much faster than Compress-Archive

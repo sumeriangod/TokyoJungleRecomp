@@ -1,8 +1,8 @@
 {
   "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
   "format": 1,
-  "name": "Tokyo Jungle Recompiled",
-  "repo": "sumeriangod/tokyojungle",
+  "name": "Tokyo Jungle Recomp",
+  "repo": "sumeriangod/TokyoJungleRecomp",
   "inputs": [
     {
       "id": "game",

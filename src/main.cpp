@@ -2884,7 +2884,7 @@ int main(int argc, char* argv[])
     }
 #endif
 
-    printf("=== Tokyo Jungle Recompiled ===\n");
+    printf("=== Tokyo Jungle Recomp ===\n");
     printf("Built with ps3recomp v0.3.0\n");
     printf("Preservation in progress\n\n");
 

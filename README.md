@@ -1,6 +1,6 @@
 <div align="center">
 
-# Tokyo Jungle Recompiled
+# Tokyo Jungle Recomp
 
 **Tokyo Jungle (PS3, 2012) as a native Windows program. No emulator.**
 
@@ -43,7 +43,7 @@ That's it. If something goes wrong, **Build log** opens the full log (`build.log
 built from an older version and shows the setup screen again: press **Build the game**. Your saves
 and settings stay.
 
-**With [RecompLauncher](https://recomplauncher.com):** install Tokyo Jungle Recompiled there and pick your
+**With [RecompLauncher](https://recomplauncher.com):** install Tokyo Jungle Recomp there and pick your
 game folder (put the `.rap` inside it). The launcher runs the same build on its setup screen, and Play
 opens the game's own launcher window (below). In RecompLauncher's big-picture mode the game starts
 straight away in full screen, with the choices last saved in that window.
