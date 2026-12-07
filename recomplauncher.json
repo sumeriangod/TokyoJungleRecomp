@@ -16,37 +16,8 @@
   },
   "start": {
     "program": ["TokyoJungle.exe"],
-    "args": ["-play", "--game", "{game}"]
+    "args": ["--game", "{game}"]
   },
-  "config": [
-    {
-      "id": "main",
-      "format": "ini",
-      "file": [{ "path": "{install}/launcher.ini" }]
-    }
-  ],
-  "settings": [
-    {
-      "id": "resolution",
-      "label": "Resolution",
-      "help": "1280 x 720 is the PS3's own and lighter. 2560 x 1440 is sharper, and on a 1080p screen it acts as supersampling.",
-      "choices": [
-        { "label": "1280 x 720", "set": { "video/resolution_2k": "0" } },
-        { "label": "2560 x 1440", "set": { "video/resolution_2k": "1" } }
-      ],
-      "defaults": { "video/resolution_2k": "0" }
-    },
-    {
-      "id": "display",
-      "label": "Display",
-      "help": "Full screen fills any monitor without changing its resolution.",
-      "choices": [
-        { "label": "Window", "set": { "video/fullscreen": "0" } },
-        { "label": "Full screen", "set": { "video/fullscreen": "1" } }
-      ],
-      "defaults": { "video/fullscreen": "0" }
-    }
-  ],
   "saves": ["{install}/engine/savedata", "{install}/engine/controls.ini"],
   "folders": {
     "saves": [{ "path": "{install}/engine/savedata" }],

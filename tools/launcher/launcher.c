@@ -1,22 +1,23 @@
 /* TokyoJungle.exe -- launcher with a settings screen (Windows, and SteamOS via Proton).
  *
- * Shows a small window to pick the resolution (1280x720 or 2560x1440) and
- * window/fullscreen, remembers the choice in launcher.ini, then does what
- * `scripts\launch_tokyojungle.ps1 -Run -Recommended` does without PowerShell:
- * sets the same environment, starts the recompiled game and waits for it (so
- * Steam sees the game as running until it closes).
+ * A dark window with the game's own art (PIC1.PNG from the player's game folder) where
+ * the player picks the resolution (1280x720 or 2560x1440) and window/full screen and can
+ * open the saves and logs folders. It remembers the choice in launcher.ini, then does
+ * what `scripts\launch_tokyojungle.ps1 -Run -Recommended` does without PowerShell: sets
+ * the same environment, starts the recompiled game and waits for it (so Steam sees the
+ * game as running until it closes).
  *
  * Folder layout, relative to this launcher:
- *   NPUA80523\                  extracted game (USRDIR, PARAM.SFO)
+ *   NPUA80523\                  extracted game (USRDIR, PARAM.SFO, PIC1.PNG)
  *   engine\  or build\tokyojungle\
  *       tokyojungle.exe  or build-clang\tokyojungle.exe (+ ffmpeg.exe for movies)
- *       input\EBOOT.ELF, input\PARAM.SFO, controls.ini
+ *       input\EBOOT.ELF, input\PARAM.SFO, controls.ini, savedata\
  *   logs\                        created; stdout.log / stderr.log
  *   launcher.ini                 created; the saved choice
  *
  * Command line: -play starts with the saved choice without the window,
  * -2k forces 2560x1440, -fullscreen forces full screen. Holding Shift while
- * starting shows the window even when "don't ask again" was ticked.
+ * starting shows the window even when "start directly" was ticked.
  *
  * For RecompLauncher (recomplauncher.json), only used when passed:
  *   --game <folder>   the extracted game folder, anywhere (instead of [paths] game=)
@@ -26,13 +27,19 @@
 #define WIN32_LEAN_AND_MEAN
 #define UNICODE
 #define _UNICODE
+#define COBJMACROS
 #include <windows.h>
+#include <commctrl.h>
+#include <dwmapi.h>
+#include <shellapi.h>
+#include <wincodec.h>
 #include <stdlib.h>
 #include <wchar.h>
 
 #define MAXP 1024
 
-enum { ID_RES_720 = 101, ID_RES_2K, ID_WINDOWED, ID_FULLSCREEN, ID_SKIP, ID_PLAY, ID_QUIT };
+enum { ID_RES_720 = 101, ID_RES_2K, ID_WINDOWED, ID_FULLSCREEN, ID_SKIP,
+       ID_SAVES, ID_LOGS, ID_QUIT, ID_PLAY, ID_LAST };
 
 typedef struct {
     int two_k;       /* 0: 1280x720, 1: 2560x1440 */
@@ -42,9 +49,11 @@ typedef struct {
 
 static wchar_t g_base[MAXP];
 static wchar_t g_ini[MAXP];
+static wchar_t g_saves[MAXP];
+static wchar_t g_logs[MAXP];
+static wchar_t g_art[MAXP];   /* the game's PIC1.PNG */
 static Settings g_settings;
 static int g_play;
-static HFONT g_font;
 
 static int exists(const wchar_t* p) {
     return GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES;
@@ -70,6 +79,11 @@ static int fail(const wchar_t* msg, const wchar_t* path) {
     return 1;
 }
 
+static void open_folder(const wchar_t* dir) {
+    CreateDirectoryW(dir, NULL);
+    ShellExecuteW(NULL, L"open", dir, NULL, NULL, SW_SHOWNORMAL);
+}
+
 static void load_settings(void) {
     g_settings.two_k = GetPrivateProfileIntW(L"video", L"resolution_2k", 0, g_ini) != 0;
     g_settings.fullscreen = GetPrivateProfileIntW(L"video", L"fullscreen", 0, g_ini) != 0;
@@ -84,50 +98,335 @@ static void save_settings(void) {
 
 /* ---- settings window ---------------------------------------------------- */
 
-static HWND add(HWND parent, const wchar_t* cls, const wchar_t* text, DWORD style,
-                int x, int y, int w, int h, int id) {
-    HWND c = CreateWindowExW(0, cls, text, WS_CHILD | WS_VISIBLE | style, x, y, w, h,
-                             parent, (HMENU)(INT_PTR)id, GetModuleHandleW(NULL), NULL);
-    SendMessageW(c, WM_SETFONT, (WPARAM)g_font, TRUE);
-    return c;
+#define C_BG          RGB(0x14, 0x16, 0x19)
+#define C_PANEL       RGB(0x25, 0x28, 0x2e)
+#define C_PANEL_HOT   RGB(0x31, 0x35, 0x3d)
+#define C_TEXT        RGB(0xec, 0xee, 0xf0)
+#define C_DIM         RGB(0x96, 0x9d, 0xa7)
+#define C_ACCENT      RGB(0x86, 0xb8, 0x3c)
+#define C_ACCENT_HOT  RGB(0x9b, 0xcc, 0x50)
+#define C_ON_ACCENT   RGB(0x0f, 0x14, 0x0a)
+
+static int g_dpi = 96;
+#define S(x) MulDiv((x), g_dpi, 96)
+
+/* Layout in 96-DPI pixels. */
+enum { WIN_W = 560, MARGIN = 28, BANNER_H = 200, GAP = 10, TOGGLE_H = 38, BUTTON_H = 40,
+       LABEL_H = 22, RES_HINT_H = 40, DISPLAY_HINT_H = 20, SKIP_H = 28 };
+
+static HFONT g_f_title, g_f_sub, g_f_label, g_f_button, g_f_play, g_f_hint;
+static HBRUSH g_bg;
+static HBITMAP g_banner;
+static HWND g_hot;   /* button under the mouse */
+static int g_y_res, g_y_display;
+
+static const wchar_t* const g_names[ID_LAST - ID_RES_720] = {
+    L"1280 \x00D7 720", L"2560 \x00D7 1440", L"Window", L"Full screen",
+    L"Start the game directly next time (hold Shift to see this window)",
+    L"Saves", L"Logs", L"Quit", L"Play",
+};
+
+static HFONT font(int px, int weight, const wchar_t* face) {
+    return CreateFontW(-S(px), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                       CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, face);
+}
+
+static int is_on(int id) {
+    switch (id) {
+    case ID_RES_720:    return !g_settings.two_k;
+    case ID_RES_2K:     return g_settings.two_k;
+    case ID_WINDOWED:   return !g_settings.fullscreen;
+    case ID_FULLSCREEN: return g_settings.fullscreen;
+    case ID_SKIP:       return g_settings.skip;
+    }
+    return 0;
+}
+
+/* Screen readers read a button's window text: say which choice is on. */
+static void refresh_choices(HWND hwnd) {
+    for (int id = ID_RES_720; id <= ID_SKIP; id++) {
+        wchar_t text[160];
+        const wchar_t* state = id == ID_SKIP ? (is_on(id) ? L", on" : L", off")
+                                             : (is_on(id) ? L", selected" : L"");
+        swprintf(text, 160, L"%ls%ls", g_names[id - ID_RES_720], state);
+        HWND b = GetDlgItem(hwnd, id);
+        SetWindowTextW(b, text);
+        InvalidateRect(b, NULL, FALSE);
+    }
+}
+
+/* PIC1.PNG scaled to cover w x h, with the bottom faded into the background so the
+ * title reads on it. NULL when the game has no PIC1.PNG or it can't be decoded. */
+static HBITMAP load_banner(const wchar_t* png, int w, int h) {
+    HBITMAP result = NULL;
+    IWICImagingFactory* f = NULL;
+    IWICBitmapDecoder* dec = NULL;
+    IWICBitmapFrameDecode* frame = NULL;
+    IWICBitmapScaler* scaler = NULL;
+    IWICFormatConverter* conv = NULL;
+    UINT iw = 0, ih = 0;
+    if (!exists(png) ||
+        FAILED(CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER,
+                                &IID_IWICImagingFactory, (void**)&f)))
+        return NULL;
+    if (SUCCEEDED(IWICImagingFactory_CreateDecoderFromFilename(f, png, NULL, GENERIC_READ,
+                      WICDecodeMetadataCacheOnDemand, &dec)) &&
+        SUCCEEDED(IWICBitmapDecoder_GetFrame(dec, 0, &frame)) &&
+        SUCCEEDED(IWICBitmapFrameDecode_GetSize(frame, &iw, &ih)) && iw && ih) {
+        UINT sw = (UINT)w, sh = (UINT)((double)ih * w / iw);
+        if (sh < (UINT)h) { sh = (UINT)h; sw = (UINT)((double)iw * h / ih); }
+        BITMAPINFO bi = { { sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB } };
+        BYTE* bits = NULL;
+        HBITMAP dib = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, (void**)&bits, NULL, 0);
+        /* Keep the lower part of the picture: the wolves on the roof. */
+        WICRect r = { (INT)(sw - w) / 2, (INT)(sh - h) * 3 / 4, w, h };
+        if (dib &&
+            SUCCEEDED(IWICImagingFactory_CreateBitmapScaler(f, &scaler)) &&
+            SUCCEEDED(IWICBitmapScaler_Initialize(scaler, (IWICBitmapSource*)frame, sw, sh,
+                                                  WICBitmapInterpolationModeFant)) &&
+            SUCCEEDED(IWICImagingFactory_CreateFormatConverter(f, &conv)) &&
+            SUCCEEDED(IWICFormatConverter_Initialize(conv, (IWICBitmapSource*)scaler,
+                          &GUID_WICPixelFormat32bppBGR, WICBitmapDitherTypeNone, NULL, 0,
+                          WICBitmapPaletteTypeCustom)) &&
+            SUCCEEDED(IWICFormatConverter_CopyPixels(conv, &r, (UINT)w * 4, (UINT)(w * h * 4), bits))) {
+            const int fade_from = h / 2;
+            for (int y = fade_from; y < h; y++) {
+                const int t = 256 * (y - fade_from) / (h - fade_from);  /* 0..256 */
+                const int k = t * t / 256;                             /* ease in */
+                BYTE* p = bits + (size_t)y * w * 4;
+                for (int x = 0; x < w; x++, p += 4) {
+                    p[0] = (BYTE)((p[0] * (256 - k) + GetBValue(C_BG) * k) >> 8);
+                    p[1] = (BYTE)((p[1] * (256 - k) + GetGValue(C_BG) * k) >> 8);
+                    p[2] = (BYTE)((p[2] * (256 - k) + GetRValue(C_BG) * k) >> 8);
+                }
+            }
+            result = dib;
+            dib = NULL;
+        }
+        if (dib) DeleteObject(dib);
+    }
+    if (conv) IWICFormatConverter_Release(conv);
+    if (scaler) IWICBitmapScaler_Release(scaler);
+    if (frame) IWICBitmapFrameDecode_Release(frame);
+    if (dec) IWICBitmapDecoder_Release(dec);
+    IWICImagingFactory_Release(f);
+    return result;
+}
+
+static void text_at(HDC dc, HFONT f, COLORREF c, int x, int y, int w, int h, const wchar_t* s, UINT fmt) {
+    RECT r = { x, y, x + w, y + h };
+    SelectObject(dc, f);
+    SetTextColor(dc, c);
+    DrawTextW(dc, s, -1, &r, fmt | DT_NOPREFIX);
+}
+
+static void paint(HWND hwnd, HDC dc) {
+    RECT rc;
+    GetClientRect(hwnd, &rc);
+    HDC mem = CreateCompatibleDC(dc);
+    HBITMAP mb = CreateCompatibleBitmap(dc, rc.right, rc.bottom);
+    HGDIOBJ old = SelectObject(mem, mb);
+    FillRect(mem, &rc, g_bg);
+    if (g_banner) {
+        HDC bd = CreateCompatibleDC(dc);
+        HGDIOBJ ob = SelectObject(bd, g_banner);
+        BitBlt(mem, 0, 0, rc.right, S(BANNER_H), bd, 0, 0, SRCCOPY);
+        SelectObject(bd, ob);
+        DeleteDC(bd);
+    }
+    SetBkMode(mem, TRANSPARENT);
+    const int m = S(MARGIN), w = rc.right - 2 * m;
+    const int ty = S(BANNER_H) - S(88);
+    text_at(mem, g_f_title, RGB(0, 0, 0), m + S(2), ty + S(2), w, S(56), L"TOKYO JUNGLE", DT_LEFT | DT_SINGLELINE);
+    text_at(mem, g_f_title, C_TEXT, m, ty, w, S(56), L"TOKYO JUNGLE", DT_LEFT | DT_SINGLELINE);
+    text_at(mem, g_f_sub, C_DIM, m, ty + S(52), w, S(24), L"Recompiled for PC", DT_LEFT | DT_SINGLELINE);
+
+    text_at(mem, g_f_label, C_DIM, m, g_y_res, w, S(18), L"RESOLUTION", DT_LEFT | DT_SINGLELINE);
+    text_at(mem, g_f_hint, C_DIM, m, g_y_res + S(LABEL_H + TOGGLE_H + 8), w, S(RES_HINT_H),
+            L"1280 \x00D7 720 is the PS3's own and lighter. 2560 \x00D7 1440 is sharper; "
+            L"on a 1080p screen it works as supersampling.", DT_LEFT | DT_WORDBREAK);
+    text_at(mem, g_f_label, C_DIM, m, g_y_display, w, S(18), L"DISPLAY", DT_LEFT | DT_SINGLELINE);
+    text_at(mem, g_f_hint, C_DIM, m, g_y_display + S(LABEL_H + TOGGLE_H + 8), w, S(DISPLAY_HINT_H),
+            L"Full screen fills the monitor without changing its resolution.", DT_LEFT | DT_SINGLELINE);
+
+    BitBlt(dc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
+    SelectObject(mem, old);
+    DeleteObject(mb);
+    DeleteDC(mem);
+}
+
+static void fill_round(HDC dc, const RECT* r, COLORREF fill, COLORREF line, int radius) {
+    HBRUSH b = CreateSolidBrush(fill);
+    HPEN p = CreatePen(PS_SOLID, 1, line);
+    HGDIOBJ ob = SelectObject(dc, b), op = SelectObject(dc, p);
+    RoundRect(dc, r->left, r->top, r->right, r->bottom, radius, radius);
+    SelectObject(dc, ob);
+    SelectObject(dc, op);
+    DeleteObject(b);
+    DeleteObject(p);
+}
+
+static void draw_button(const DRAWITEMSTRUCT* d) {
+    const int id = (int)d->CtlID;
+    const int hot = d->hwndItem == g_hot, down = (d->itemState & ODS_SELECTED) != 0;
+    const RECT full = d->rcItem;
+    HDC mem = CreateCompatibleDC(d->hDC);
+    HBITMAP mb = CreateCompatibleBitmap(d->hDC, full.right, full.bottom);
+    HGDIOBJ old = SelectObject(mem, mb);
+    RECT r = full;
+    FillRect(mem, &r, g_bg);
+    SetBkMode(mem, TRANSPARENT);
+    const wchar_t* name = g_names[id - ID_RES_720];
+
+    if (id == ID_SKIP) {
+        /* A check box: square, then the text. */
+        const int box = S(18), by = (r.bottom - box) / 2;
+        RECT b = { 0, by, box, by + box };
+        if (is_on(id)) {
+            fill_round(mem, &b, hot ? C_ACCENT_HOT : C_ACCENT, hot ? C_ACCENT_HOT : C_ACCENT, S(5));
+            HPEN p = CreatePen(PS_SOLID, S(2), C_ON_ACCENT);
+            HGDIOBJ op = SelectObject(mem, p);
+            MoveToEx(mem, b.left + S(4), by + S(9), NULL);
+            LineTo(mem, b.left + S(8), by + S(13));
+            LineTo(mem, b.left + S(14), by + S(5));
+            SelectObject(mem, op);
+            DeleteObject(p);
+        } else {
+            fill_round(mem, &b, hot ? C_PANEL_HOT : C_PANEL, C_DIM, S(5));
+        }
+        RECT t = { box + S(10), 0, r.right, r.bottom };
+        SelectObject(mem, g_f_hint);
+        SetTextColor(mem, C_TEXT);
+        DrawTextW(mem, name, -1, &t, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+    } else {
+        const int accent = id == ID_PLAY || is_on(id);
+        COLORREF fill = accent ? (hot || down ? C_ACCENT_HOT : C_ACCENT)
+                               : (hot || down ? C_PANEL_HOT : C_PANEL);
+        fill_round(mem, &r, fill, fill, S(10));
+        SelectObject(mem, id == ID_PLAY ? g_f_play : g_f_button);
+        SetTextColor(mem, accent ? C_ON_ACCENT : C_TEXT);
+        DrawTextW(mem, name, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    }
+    if ((d->itemState & ODS_FOCUS) && !(d->itemState & ODS_NOFOCUSRECT)) {
+        HPEN p = CreatePen(PS_SOLID, S(2), C_TEXT);
+        HGDIOBJ ob = SelectObject(mem, GetStockObject(NULL_BRUSH)), op = SelectObject(mem, p);
+        RoundRect(mem, full.left + 1, full.top + 1, full.right - 1, full.bottom - 1, S(10), S(10));
+        SelectObject(mem, ob);
+        SelectObject(mem, op);
+        DeleteObject(p);
+    }
+    BitBlt(d->hDC, 0, 0, full.right, full.bottom, mem, 0, 0, SRCCOPY);
+    SelectObject(mem, old);
+    DeleteObject(mb);
+    DeleteDC(mem);
+}
+
+/* Hover highlight and the hand cursor on every button. */
+static LRESULT CALLBACK button_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR sub, DWORD_PTR ref) {
+    (void)sub; (void)ref;
+    switch (msg) {
+    case WM_MOUSEMOVE:
+        if (g_hot != h) {
+            HWND before = g_hot;
+            g_hot = h;
+            if (before) InvalidateRect(before, NULL, FALSE);
+            InvalidateRect(h, NULL, FALSE);
+            TRACKMOUSEEVENT t = { sizeof t, TME_LEAVE, h, 0 };
+            TrackMouseEvent(&t);
+        }
+        break;
+    case WM_MOUSELEAVE:
+        if (g_hot == h) {
+            g_hot = NULL;
+            InvalidateRect(h, NULL, FALSE);
+        }
+        break;
+    case WM_SETCURSOR:
+        SetCursor(LoadCursorW(NULL, IDC_HAND));
+        return TRUE;
+    }
+    return DefSubclassProc(h, msg, wp, lp);
+}
+
+static void add(HWND parent, int id, int x, int y, int w, int h) {
+    HWND c = CreateWindowExW(0, L"BUTTON", g_names[id - ID_RES_720],
+                             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+                             S(x), S(y), S(w), S(h), parent, (HMENU)(INT_PTR)id,
+                             GetModuleHandleW(NULL), NULL);
+    SetWindowSubclass(c, button_proc, 0, 0);
+}
+
+/* Creates the buttons from the top down; returns the window's client height. */
+static int layout(HWND hwnd) {
+    const int half = (WIN_W - 2 * MARGIN - GAP) / 2;
+    int y = BANNER_H + 22;
+    g_y_res = S(y);
+    y += LABEL_H;
+    add(hwnd, ID_RES_720, MARGIN, y, half, TOGGLE_H);
+    add(hwnd, ID_RES_2K, MARGIN + half + GAP, y, half, TOGGLE_H);
+    y += TOGGLE_H + 8 + RES_HINT_H + 14;
+    g_y_display = S(y);
+    y += LABEL_H;
+    add(hwnd, ID_WINDOWED, MARGIN, y, half, TOGGLE_H);
+    add(hwnd, ID_FULLSCREEN, MARGIN + half + GAP, y, half, TOGGLE_H);
+    y += TOGGLE_H + 8 + DISPLAY_HINT_H + 16;
+    add(hwnd, ID_SKIP, MARGIN, y, WIN_W - 2 * MARGIN, SKIP_H);
+    y += SKIP_H + 22;
+    add(hwnd, ID_SAVES, MARGIN, y, 92, BUTTON_H);
+    add(hwnd, ID_LOGS, MARGIN + 92 + GAP, y, 92, BUTTON_H);
+    add(hwnd, ID_QUIT, WIN_W - MARGIN - 140 - GAP - 92, y, 92, BUTTON_H);
+    add(hwnd, ID_PLAY, WIN_W - MARGIN - 140, y, 140, BUTTON_H);
+    return y + BUTTON_H + MARGIN;
 }
 
 static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_CREATE: {
-        add(hwnd, L"BUTTON", L"Resolution", BS_GROUPBOX, 12, 8, 316, 78, 0);
-        add(hwnd, L"BUTTON", L"1280 x 720  (the PS3's own, lighter)",
-            BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 24, 30, 296, 22, ID_RES_720);
-        add(hwnd, L"BUTTON", L"2560 x 1440  (2K, sharper)",
-            BS_AUTORADIOBUTTON, 24, 56, 296, 22, ID_RES_2K);
-        add(hwnd, L"BUTTON", L"Display", BS_GROUPBOX, 12, 94, 316, 78, 0);
-        add(hwnd, L"BUTTON", L"Window",
-            BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 24, 116, 296, 22, ID_WINDOWED);
-        add(hwnd, L"BUTTON", L"Full screen",
-            BS_AUTORADIOBUTTON, 24, 142, 296, 22, ID_FULLSCREEN);
-        add(hwnd, L"BUTTON", L"Don't ask again (hold Shift when opening to change)",
-            BS_AUTOCHECKBOX | WS_GROUP | WS_TABSTOP, 14, 180, 316, 22, ID_SKIP);
-        add(hwnd, L"BUTTON", L"Play", BS_DEFPUSHBUTTON | WS_GROUP | WS_TABSTOP,
-            146, 214, 88, 30, ID_PLAY);
-        add(hwnd, L"BUTTON", L"Quit", BS_PUSHBUTTON | WS_TABSTOP, 240, 214, 88, 30, ID_QUIT);
-        CheckRadioButton(hwnd, ID_RES_720, ID_RES_2K, g_settings.two_k ? ID_RES_2K : ID_RES_720);
-        CheckRadioButton(hwnd, ID_WINDOWED, ID_FULLSCREEN,
-                         g_settings.fullscreen ? ID_FULLSCREEN : ID_WINDOWED);
-        CheckDlgButton(hwnd, ID_SKIP, g_settings.skip ? BST_CHECKED : BST_UNCHECKED);
+        /* Size the window to the layout, centred on the screen. */
+        RECT r = { 0, 0, S(WIN_W), S(layout(hwnd)) };
+        AdjustWindowRect(&r, (DWORD)GetWindowLongW(hwnd, GWL_STYLE), FALSE);
+        const int w = r.right - r.left, h = r.bottom - r.top;
+        SetWindowPos(hwnd, NULL, (GetSystemMetrics(SM_CXSCREEN) - w) / 2,
+                     (GetSystemMetrics(SM_CYSCREEN) - h) / 2, w, h, SWP_NOZORDER);
+        refresh_choices(hwnd);
         SetFocus(GetDlgItem(hwnd, ID_PLAY));
         return 0;
     }
-    case WM_COMMAND:
-        if (LOWORD(wp) == ID_PLAY || LOWORD(wp) == IDOK) {
-            g_settings.two_k = IsDlgButtonChecked(hwnd, ID_RES_2K) == BST_CHECKED;
-            g_settings.fullscreen = IsDlgButtonChecked(hwnd, ID_FULLSCREEN) == BST_CHECKED;
-            g_settings.skip = IsDlgButtonChecked(hwnd, ID_SKIP) == BST_CHECKED;
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(hwnd, &ps);
+        paint(hwnd, dc);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    case WM_DRAWITEM:
+        draw_button((const DRAWITEMSTRUCT*)lp);
+        return TRUE;
+    case WM_COMMAND: {
+        const int id = LOWORD(wp);
+        switch (id) {
+        case ID_RES_720:    g_settings.two_k = 0; break;
+        case ID_RES_2K:     g_settings.two_k = 1; break;
+        case ID_WINDOWED:   g_settings.fullscreen = 0; break;
+        case ID_FULLSCREEN: g_settings.fullscreen = 1; break;
+        case ID_SKIP:       g_settings.skip = !g_settings.skip; break;
+        case ID_SAVES:      open_folder(g_saves); break;
+        case ID_LOGS:       open_folder(g_logs); break;
+        case ID_PLAY:
+        case IDOK:
             g_play = 1;
             DestroyWindow(hwnd);
-        } else if (LOWORD(wp) == ID_QUIT || LOWORD(wp) == IDCANCEL) {
+            return 0;
+        case ID_QUIT:
+        case IDCANCEL:
             DestroyWindow(hwnd);
+            return 0;
         }
+        if (id >= ID_RES_720 && id <= ID_SKIP) refresh_choices(hwnd);
         return 0;
+    }
     case WM_CLOSE:
         DestroyWindow(hwnd);
         return 0;
@@ -140,38 +439,48 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
 /* Returns 1 to start the game, 0 if the player chose Quit. */
 static int show_settings(HINSTANCE inst) {
-    NONCLIENTMETRICSW ncm = { sizeof ncm };
-    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof ncm, &ncm, 0);
-    g_font = CreateFontIndirectW(&ncm.lfMessageFont);
+    HDC screen = GetDC(NULL);
+    g_dpi = GetDeviceCaps(screen, LOGPIXELSY);
+    ReleaseDC(NULL, screen);
+    g_f_title = font(44, FW_BLACK, L"Segoe UI Black");
+    g_f_sub = font(16, FW_NORMAL, L"Segoe UI");
+    g_f_label = font(12, FW_SEMIBOLD, L"Segoe UI Semibold");
+    g_f_button = font(15, FW_SEMIBOLD, L"Segoe UI Semibold");
+    g_f_play = font(17, FW_BOLD, L"Segoe UI");
+    g_f_hint = font(13, FW_NORMAL, L"Segoe UI");
+    g_bg = CreateSolidBrush(C_BG);
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    g_banner = load_banner(g_art, S(WIN_W), S(BANNER_H));
 
     WNDCLASSW wc = {0};
     wc.lpfnWndProc = settings_proc;
     wc.hInstance = inst;
     wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
-    wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+    wc.hbrBackground = g_bg;
     wc.hIcon = LoadIconW(NULL, IDI_APPLICATION);
     wc.lpszClassName = L"TokyoJungleLauncher";
     RegisterClassW(&wc);
 
-    const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    RECT r = {0, 0, 340, 256};
-    AdjustWindowRect(&r, style, FALSE);
-    const int w = r.right - r.left, h = r.bottom - r.top;
-    HWND hwnd = CreateWindowW(wc.lpszClassName, L"Tokyo Jungle", style,
-                              (GetSystemMetrics(SM_CXSCREEN) - w) / 2,
-                              (GetSystemMetrics(SM_CYSCREEN) - h) / 2,
-                              w, h, NULL, NULL, inst, NULL);
+    HWND hwnd = CreateWindowW(wc.lpszClassName, L"Tokyo Jungle",
+                              WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN,
+                              CW_USEDEFAULT, CW_USEDEFAULT, S(WIN_W), S(400), NULL, NULL, inst, NULL);
+    /* Dark title bar (attribute 20 on Windows 10 20H1+ and 11, 19 before). */
+    BOOL dark = TRUE;
+    if (FAILED(DwmSetWindowAttribute(hwnd, 20, &dark, sizeof dark)))
+        DwmSetWindowAttribute(hwnd, 19, &dark, sizeof dark);
     ShowWindow(hwnd, SW_SHOW);
     SetForegroundWindow(hwnd);
 
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
-        if (!IsDialogMessageW(hwnd, &msg)) {  /* Tab, Enter = Play, Esc = Quit */
+        if (!IsDialogMessageW(hwnd, &msg)) {  /* Tab, Space, Enter = Play, Esc = Quit */
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
     }
-    DeleteObject(g_font);
+    HFONT fonts[] = { g_f_title, g_f_sub, g_f_label, g_f_button, g_f_play, g_f_hint };
+    for (size_t i = 0; i < sizeof fonts / sizeof fonts[0]; i++) DeleteObject(fonts[i]);
+    if (g_banner) DeleteObject(g_banner);
     return g_play;
 }
 
@@ -230,6 +539,7 @@ static int prepare(const wchar_t* game) {
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
     (void)prev; (void)show; (void)cmdline;
+    SetProcessDPIAware();  /* sharp text; the window scales itself by the DPI */
 
     wchar_t self[MAXP];
     GetModuleFileNameW(NULL, self, MAXP);
@@ -254,13 +564,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
     if (wcsstr(selfname, L"2K") || wcsstr(selfname, L"2k")) arg_2k = 1;
     if (arg_prepare) return prepare(arg_game);
     const int shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
-
-    if (!arg_play && !arg_2k && !arg_full && (!g_settings.skip || shift)) {
-        if (!show_settings(inst)) return 0;
-        save_settings();
-    }
-    if (arg_2k) g_settings.two_k = 1;
-    if (arg_full) g_settings.fullscreen = 1;
 
     /* Locate the engine folder and the recompiled executable. */
     wchar_t engine[MAXP], exe[MAXP], tmp[MAXP];
@@ -297,23 +600,32 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
     join(tmp, game, L"USRDIR");
     if (!exists(tmp)) return fail(L"The extracted game folder (NPUA80523 with USRDIR inside) is missing:", game);
 
-    wchar_t saves[MAXP], cache[MAXP], controls[MAXP], logs[MAXP], out_log[MAXP], err_log[MAXP];
-    join(saves, engine, L"savedata");
+    wchar_t cache[MAXP], controls[MAXP], out_log[MAXP], err_log[MAXP];
+    join(g_saves, engine, L"savedata");
     join(cache, engine, L"shader-cache");
     join(controls, engine, L"controls.ini");
-    join(logs, g_base, L"logs");
-    CreateDirectoryW(saves, NULL);
+    join(g_logs, g_base, L"logs");
+    join(g_art, game, L"PIC1.PNG");
+
+    if (!arg_play && !arg_2k && !arg_full && (!g_settings.skip || shift)) {
+        if (!show_settings(inst)) return 0;
+        save_settings();
+    }
+    if (arg_2k) g_settings.two_k = 1;
+    if (arg_full) g_settings.fullscreen = 1;
+
+    CreateDirectoryW(g_saves, NULL);
     CreateDirectoryW(cache, NULL);
-    CreateDirectoryW(logs, NULL);
-    join(out_log, logs, L"stdout.log");
-    join(err_log, logs, L"stderr.log");
+    CreateDirectoryW(g_logs, NULL);
+    join(out_log, g_logs, L"stdout.log");
+    join(err_log, g_logs, L"stderr.log");
 
     /* Same environment as launch_tokyojungle.ps1 -Run -Recommended. */
     SetEnvironmentVariableW(L"PS3_VFS_ROOT", game);
     SetEnvironmentVariableW(L"PS3_HDD_GAME_ROOT", game);
     SetEnvironmentVariableW(L"PS3_VFS_READONLY", L"1");
     SetEnvironmentVariableW(L"PS3_TITLE", L"Tokyo Jungle");
-    SetEnvironmentVariableW(L"PS3_SAVEDATA_ROOT", saves);
+    SetEnvironmentVariableW(L"PS3_SAVEDATA_ROOT", g_saves);
     SetEnvironmentVariableW(L"TJ_SHADER_CACHE_DIR", cache);
     SetEnvironmentVariableW(L"TJ_CONTROLS_FILE", controls);
     SetEnvironmentVariableW(L"TJ_STDOUT_FILE", out_log);
@@ -371,17 +683,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
                  L"Tokyo Jungle closed unexpectedly (error 0x%08lX).\n\n"
                  L"To report it, attach stderr.log, stdout.log and any crash-*.dmp from:\n%ls\n\n"
                  L"Open the logs folder?",
-                 (unsigned long)code, logs);
-        if (MessageBoxW(NULL, text, L"Tokyo Jungle", MB_YESNO | MB_ICONERROR) == IDYES) {
-            wchar_t open[MAXP + 32];
-            swprintf(open, MAXP + 32, L"explorer.exe \"%ls\"", logs);
-            STARTUPINFOW esi = { sizeof esi };
-            PROCESS_INFORMATION epi;
-            if (CreateProcessW(NULL, open, NULL, NULL, FALSE, 0, NULL, NULL, &esi, &epi)) {
-                CloseHandle(epi.hThread);
-                CloseHandle(epi.hProcess);
-            }
-        }
+                 (unsigned long)code, g_logs);
+        if (MessageBoxW(NULL, text, L"Tokyo Jungle", MB_YESNO | MB_ICONERROR) == IDYES)
+            open_folder(g_logs);
     }
     return (int)code;
 }

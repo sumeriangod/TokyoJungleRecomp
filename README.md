@@ -39,8 +39,8 @@ You need Windows 10/11 (64-bit), about 10 GB free, and **your own copy** of Toky
 That's it. If something goes wrong, the full log is in `build.log` in the same folder.
 
 **With [RecompLauncher](https://recomplauncher.com):** install Tokyo Jungle Recompiled there and pick your
-game folder (put the `.rap` inside it). The launcher runs the same build on its setup screen, shows the
-resolution and window settings on the game's page, and Play starts the game directly.
+game folder (put the `.rap` inside it). The launcher runs the same build on its setup screen, and Play
+opens the game's own launcher window (below).
 
 <details>
 <summary><b>What BUILD.bat does</b></summary>
@@ -65,13 +65,16 @@ its decrypted contents (the original is kept as `tj.edat.original`).
 
 ## The launcher
 
-`TokyoJungle.exe` opens a small window before the game:
+`TokyoJungle.exe` opens a window before the game, with your copy's own `PIC1.PNG` art on top:
 
 | Option | Choices |
 |---|---|
 | **Resolution** | 1280×720 (the PS3's, lighter) · 2560×1440 (2K, sharper; on a 1080p screen it acts as supersampling) |
 | **Display** | Window · Full screen (any monitor) |
-| **Don't ask again** | Starts straight away next time. Hold **Shift** while opening it to see the window again. |
+| **Start the game directly next time** | Skips the window. Hold **Shift** while opening it to see the window again. |
+| **Saves** · **Logs** | Open the saves folder (`engine\savedata`) and the logs of the last session (`logs\`). |
+
+Enter plays, Esc quits, Tab moves between the buttons.
 
 Command line (handy for Steam shortcuts): `-play` uses the saved choice, `-2k` forces 2560×1440,
 `-fullscreen` forces full screen.
