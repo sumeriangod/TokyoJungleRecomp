@@ -34,6 +34,9 @@ target_compile_definitions(ps3recomp_runtime PRIVATE
 # switch: TJ_PROMPTS=0 shows the original PS3 prompts.
 target_compile_definitions(ps3recomp_runtime PRIVATE
     PS3RECOMP_PROMPT_ART)
+# Whole-directory save transactions (patches/ps3recomp/tj-savedata-atomic.patch,
+# src/tj_savedata_transaction.cpp; by matymeatboy): a failed save keeps the old one.
+target_compile_definitions(ps3recomp_runtime PRIVATE TJ_SAVEDATA_TRANSACTION)
 
 # Game release: US = NPUA80523 (North America), EU = NPEA00275 (Europe). The port's
 # hand-written guest addresses are the US ones; src/tj_region.h shifts them for EU (TJ_ADDR)
@@ -302,6 +305,7 @@ add_executable(tokyojungle
     src/tj_pamf_media.cpp
     src/tj_present.cpp
     src/tj_gcm_interrupt.cpp
+    src/tj_savedata_transaction.cpp  # save transactions (by matymeatboy)
     ${TJ_SPU_SOURCES}
     src/gen/ppu_hle_nids.cpp   # generated: NID -> ps3recomp lib handler
     ${PS3RECOMP_PPU_SOURCES}

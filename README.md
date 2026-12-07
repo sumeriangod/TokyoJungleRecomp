@@ -15,7 +15,11 @@
 Tokyo Jungle was a digital-only PS3 exclusive whose studios are gone, and the PS3 store is closing.
 This project turns the game's own PS3 code into a Windows program with
 [ps3recomp](https://github.com/sp00nznet/ps3recomp). **No game data is included:** you build it
-from your own copy, and this fork makes that a double-click.
+from your own copy, with a double-click.
+
+This fork of [SilvioDiaz/tokyojungle](https://github.com/SilvioDiaz/tokyojungle) adds the
+**European release** with its 13 languages (Italian, French, German, Spanish...), a language choice
+for both releases, **4K** on 4K monitors, an **FPS counter**, safer saves and a new launcher.
 
 ## Quick start
 
@@ -210,6 +214,7 @@ git apply ../tokyojungle/patches/ps3recomp/tj-build-fixes.patch
 git apply ../tokyojungle/patches/ps3recomp/tj-region.patch
 git apply ../tokyojungle/patches/ps3recomp/tj-render-4k.patch
 git apply ../tokyojungle/patches/ps3recomp/tj-fps-osd.patch
+git apply ../tokyojungle/patches/ps3recomp/tj-savedata-atomic.patch
 cd ../tokyojungle
 pip install -r requirements.txt
 cp /path/to/EBOOT.ELF /path/to/PARAM.SFO input/
@@ -246,6 +251,10 @@ More: [docs/TESTING.md](docs/TESTING.md) (play-test log), [docs/HISTORY-2026-09.
 - **Renderer, 60 FPS and 2K, pacing, stability and controls** (August–October 2026), play-tested
   by [LasVola](https://github.com/LasVola).
 - **Automatic build, launcher and build fixes:** [Silvio Diaz](https://github.com/SilvioDiaz).
+- **Save transactions** (a failed save keeps the previous one; `src/tj_savedata_transaction.cpp`,
+  `docs/SAVEDATA-TRANSACTIONS.md`): [MatyMeatBoy](https://github.com/MatyMeatBoy).
+- **This fork** (European release and languages, new launcher, 4K, FPS counter):
+  [sumeriangod](https://github.com/sumeriangod).
 - Movies are decoded with [FFmpeg](https://ffmpeg.org); decryption uses [RPCS3](https://rpcs3.net).
   Neither is included in this repository.
 

@@ -38,7 +38,8 @@ if (-not $clang) { $clang = "$env:ProgramFiles\LLVM\bin\clang-cl.exe" }
 
 # Same command as scripts\tj_build_all.ps1 uses for the launcher.
 & $clang /O2 /nologo /MT /utf-8 -D_CRT_SECURE_NO_WARNINGS (Join-Path $Repo 'tools\launcher\launcher.c') `
-    "/Fe:$Stage\TokyoJungle.exe" "/Fo:$Stage\launcher.obj" /link /SUBSYSTEM:WINDOWS user32.lib gdi32.lib
+    "/Fe:$Stage\TokyoJungle.exe" "/Fo:$Stage\launcher.obj" /link /SUBSYSTEM:WINDOWS user32.lib gdi32.lib `
+    comctl32.lib dwmapi.lib shell32.lib ole32.lib windowscodecs.lib uuid.lib
 if ($LASTEXITCODE) { throw "clang-cl failed ($LASTEXITCODE)" }
 Remove-Item (Join-Path $Stage 'launcher.obj')
 

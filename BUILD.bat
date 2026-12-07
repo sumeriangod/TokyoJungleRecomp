@@ -5,14 +5,15 @@ rem  Tokyo Jungle Recompiled - automatic build
 rem
 rem  Put this file in a folder together with:
 rem    - the extracted game folder (with USRDIR and PARAM.SFO inside)
-rem    - the license file UP9000-NPUA80523_00-TOKYOJUNGLE00001.rap
+rem    - its license file: UP9000-NPUA80523_00-TOKYOJUNGLE00001.rap (North America)
+rem      or EP9000-NPEA00275_00-00000020120613AR.rap (Europe)
 rem  and double-click it. TokyoJungle.exe appears in this folder at the end.
 rem
 rem  Options (passed on to scripts\tj_build_all.ps1): -Rebuild, -Game <folder>,
 rem  -Progress. TJ_NO_PAUSE=1 ends without "pause" (RecompLauncher setup).
 rem ==========================================================================
 set "ROOT=%~dp0"
-set "REPO=https://github.com/SilvioDiaz/tokyojungle.git"
+set "REPO=https://github.com/sumeriangod/tokyojungle.git"
 if defined TJ_REPO set "REPO=%TJ_REPO%"
 set "SRC=%ROOT%.build\tokyojungle"
 

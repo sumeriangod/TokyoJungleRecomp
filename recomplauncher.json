@@ -2,7 +2,7 @@
   "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
   "format": 1,
   "name": "Tokyo Jungle Recompiled",
-  "repo": "SilvioDiaz/tokyojungle",
+  "repo": "sumeriangod/tokyojungle",
   "game": {
     "kind": "folder",
     "label": "Your extracted Tokyo Jungle folder, North American (NPUA80523) or European (NPEA00275) PSN release, v1.00 without the update, with PARAM.SFO and USRDIR inside. Put its license (UP9000-NPUA80523_00-TOKYOJUNGLE00001.rap or EP9000-NPEA00275_00-00000020120613AR.rap) in that folder too.",
