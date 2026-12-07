@@ -312,13 +312,27 @@ add_executable(tokyojungle
     ${GENERATED_SOURCES}
 )
 
-# Window/taskbar/exe icon from your own game files: input/tokyojungle.ico (not in
-# the repo; e.g. converted from the title's ICON0.PNG). Skipped when absent.
-if(WIN32 AND EXISTS "${CMAKE_SOURCE_DIR}/input/tokyojungle.ico")
-    enable_language(RC)
-    file(WRITE "${CMAKE_BINARY_DIR}/tokyojungle_icon.rc"
-         "1 ICON \"${CMAKE_SOURCE_DIR}/input/tokyojungle.ico\"\n")
-    target_sources(tokyojungle PRIVATE "${CMAKE_BINARY_DIR}/tokyojungle_icon.rc")
+# Window/taskbar/exe icon: assets/app-icon.ico (tools/app_icon.py), or your own
+# input/tokyojungle.ico when present (e.g. converted from the title's ICON0.PNG).
+set(TJ_ICON "${CMAKE_SOURCE_DIR}/assets/app-icon.ico")
+if(EXISTS "${CMAKE_SOURCE_DIR}/input/tokyojungle.ico")
+    set(TJ_ICON "${CMAKE_SOURCE_DIR}/input/tokyojungle.ico")
+endif()
+# llvm-rc (next to clang-cl) directly: CMake's own .rc step under clang-cl hands clang's line
+# markers to the SDK's rc.exe, which rejects them; and changing CMAKE_RC_COMPILER on an existing
+# build wipes its cache. Without llvm-rc the exe just has no icon.
+get_filename_component(TJ_CC_DIR "${CMAKE_C_COMPILER}" DIRECTORY)
+find_program(TJ_LLVM_RC llvm-rc HINTS "${TJ_CC_DIR}")
+if(WIN32 AND TJ_LLVM_RC)
+    set(TJ_ICON_RES "${CMAKE_BINARY_DIR}/tokyojungle_icon.res")
+    file(WRITE "${CMAKE_BINARY_DIR}/tokyojungle_icon.rc" "1 ICON \"${TJ_ICON}\"\n")
+    add_custom_command(OUTPUT "${TJ_ICON_RES}"
+        COMMAND "${TJ_LLVM_RC}" /no-preprocess "/FO${TJ_ICON_RES}" "${CMAKE_BINARY_DIR}/tokyojungle_icon.rc"
+        DEPENDS "${TJ_ICON}" VERBATIM)
+    add_custom_target(tokyojungle_icon DEPENDS "${TJ_ICON_RES}")
+    add_dependencies(tokyojungle tokyojungle_icon)
+    target_link_options(tokyojungle PRIVATE "${TJ_ICON_RES}")
+    set_property(TARGET tokyojungle APPEND PROPERTY LINK_DEPENDS "${TJ_ICON_RES}")
 endif()
 
 target_include_directories(tokyojungle PRIVATE

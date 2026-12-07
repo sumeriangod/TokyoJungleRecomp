@@ -1,0 +1,2 @@
+// The launcher's icon (the same as the game's): assets/app-icon.ico, drawn by tools/app_icon.py.
+1 ICON "../../assets/app-icon.ico"

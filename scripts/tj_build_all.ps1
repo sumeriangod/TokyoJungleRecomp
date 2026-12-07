@@ -59,6 +59,11 @@ function Fail($text) {
     Say-Progress -1 "ERROR: $text"
     exit 1
 }
+# The player's copy is the problem, not the build: RecompLauncher shows its own message for it.
+function Fail-Input($text) {
+    if ($Progress) { Write-Host "wrong-input game $text" }
+    Fail $text
+}
 # Run a native command, log everything, stop on failure.
 function Run($what, [scriptblock]$cmd) {
     & $cmd *>&1 | ForEach-Object { "$_" } | Add-Content -LiteralPath $Log
@@ -98,18 +103,18 @@ if ($GameFolder) {
     $game = Get-Item -LiteralPath $GameFolder -ErrorAction SilentlyContinue
     if (-not $game -or -not (Test-Path -LiteralPath (Join-Path $game.FullName 'USRDIR\EBOOT.BIN')) -or
         -not (Test-Path -LiteralPath (Join-Path $game.FullName 'PARAM.SFO'))) {
-        Fail "the folder $GameFolder has no USRDIR\EBOOT.BIN and PARAM.SFO"
+        Fail-Input "the folder $GameFolder has no USRDIR\EBOOT.BIN and PARAM.SFO"
     }
 } else {
     $game = Get-ChildItem -LiteralPath $Root -Directory |
         Where-Object { (Test-Path (Join-Path $_.FullName 'USRDIR\EBOOT.BIN')) -and
                        (Test-Path (Join-Path $_.FullName 'PARAM.SFO')) } | Select-Object -First 1
-    if (-not $game) { Fail "no folder with USRDIR\EBOOT.BIN and PARAM.SFO in $Root" }
+    if (-not $game) { Fail-Input "no folder with USRDIR\EBOOT.BIN and PARAM.SFO in $Root" }
 }
 $sfo = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $game.FullName 'PARAM.SFO')))
 $region = $Releases.Keys | Where-Object { $sfo.Contains($Releases[$_].Id) } | Select-Object -First 1
 if (-not $region) {
-    Fail "the folder $($game.Name) is not Tokyo Jungle NPUA80523 (North America) or NPEA00275 (Europe)"
+    Fail-Input "the folder $($game.Name) is not Tokyo Jungle NPUA80523 (North America) or NPEA00275 (Europe)"
 }
 $release = $Releases[$region]
 $env:TJ_REGION = $region   # read by the Python steps (scripts/tj_region.py)
@@ -119,7 +124,7 @@ $rapDirs = @($Root, $game.FullName, (Split-Path $game.FullName)) | Select-Object
 $rap = @($release.Rap, '*.rap') | ForEach-Object { $filter = $_
     $rapDirs | ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter $filter -ErrorAction SilentlyContinue } } |
     Select-Object -First 1
-if (-not $rap) { Fail "the license is missing: put $($release.Rap) in $Root or in the game folder" }
+if (-not $rap) { Fail-Input "the license is missing: put $($release.Rap) in $Root or in the game folder" }
 Write-Host "    game: $($game.Name) ($($release.Id))   license: $($rap.Name)"
 
 # --- 1. Tools ---------------------------------------------------------------------
@@ -280,13 +285,13 @@ if ($needElf -or $needEdat) {
             -ArgumentList @('--headless', '--decrypt', "`"$Dec\$f`"") | Out-Null
     }
     $elf = Join-Path $Dec 'EBOOT.elf'
-    if (-not (Test-Path $elf)) { Fail 'RPCS3 did not decrypt the EBOOT (is the .rap this game''s license?)' }
+    if (-not (Test-Path $elf)) { Fail-Input 'RPCS3 did not decrypt the EBOOT (is the .rap this game''s license?)' }
     if ((Get-FileHash $elf -Algorithm SHA256).Hash -ne $release.ElfSha) {
-        Fail "the decrypted EBOOT is not the supported one: only $($release.Id) v1.00 without updates works"
+        Fail-Input "the decrypted EBOOT is not the supported one: only $($release.Id) v1.00 without updates works"
     }
     Copy-Item $elf (Join-Path $InDir 'EBOOT.ELF') -Force
     $plain = Join-Path $Dec 'tj.edat.unedat'
-    if (-not (Test-Path $plain)) { Fail 'RPCS3 did not decrypt tj.edat' }
+    if (-not (Test-Path $plain)) { Fail-Input 'RPCS3 did not decrypt tj.edat' }
     if (-not (Test-Path -LiteralPath $edatBackup)) { Copy-Item -LiteralPath $edat $edatBackup }
     Copy-Item $plain -Destination $edat -Force   # the runtime reads a plain tj.edat directly
 }
@@ -336,7 +341,8 @@ Set-Content -LiteralPath $BuiltMark -Value $BuildStamp -Encoding ASCII
 Say 'Compiling the launcher' 0.96
 $launcherSrc = Join-Path $Repo 'tools\launcher\launcher.c'
 $launcherExe = Join-Path $Work 'TokyoJungle.exe'
-Run 'launcher' { clang-cl /O2 /nologo /MT /utf-8 -D_CRT_SECURE_NO_WARNINGS $launcherSrc "/Fe:$launcherExe" "/Fo:$Work\launcher.obj" /link /SUBSYSTEM:WINDOWS user32.lib gdi32.lib comctl32.lib dwmapi.lib shell32.lib ole32.lib windowscodecs.lib uuid.lib }
+Run 'launcher icon' { llvm-rc /no-preprocess "/FO$Work\launcher.res" (Join-Path $Repo 'tools\launcher\launcher.rc') }
+Run 'launcher' { clang-cl /O2 /nologo /MT /utf-8 -D_CRT_SECURE_NO_WARNINGS $launcherSrc "/Fe:$launcherExe" "/Fo:$Work\launcher.obj" /link "$Work\launcher.res" /SUBSYSTEM:WINDOWS user32.lib gdi32.lib comctl32.lib dwmapi.lib shell32.lib ole32.lib windowscodecs.lib uuid.lib }
 Pop-Location
 
 # --- 5. Assemble ---------------------------------------------------------------------------

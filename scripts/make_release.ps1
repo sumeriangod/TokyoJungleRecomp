@@ -36,12 +36,14 @@ if (-not $env:VCINSTALLDIR) {
 $clang = (Get-Command clang-cl -ErrorAction SilentlyContinue).Source
 if (-not $clang) { $clang = "$env:ProgramFiles\LLVM\bin\clang-cl.exe" }
 
-# Same command as scripts\tj_build_all.ps1 uses for the launcher.
+# Same commands as scripts\tj_build_all.ps1 uses for the launcher.
+& (Join-Path (Split-Path $clang) 'llvm-rc.exe') /no-preprocess "/FO$Stage\launcher.res" (Join-Path $Repo 'tools\launcher\launcher.rc')
+if ($LASTEXITCODE) { throw "llvm-rc failed ($LASTEXITCODE)" }
 & $clang /O2 /nologo /MT /utf-8 -D_CRT_SECURE_NO_WARNINGS (Join-Path $Repo 'tools\launcher\launcher.c') `
-    "/Fe:$Stage\TokyoJungle.exe" "/Fo:$Stage\launcher.obj" /link /SUBSYSTEM:WINDOWS user32.lib gdi32.lib `
-    comctl32.lib dwmapi.lib shell32.lib ole32.lib windowscodecs.lib uuid.lib
+    "/Fe:$Stage\TokyoJungle.exe" "/Fo:$Stage\launcher.obj" /link "$Stage\launcher.res" /SUBSYSTEM:WINDOWS `
+    user32.lib gdi32.lib comctl32.lib dwmapi.lib shell32.lib ole32.lib windowscodecs.lib uuid.lib
 if ($LASTEXITCODE) { throw "clang-cl failed ($LASTEXITCODE)" }
-Remove-Item (Join-Path $Stage 'launcher.obj')
+Remove-Item (Join-Path $Stage 'launcher.obj'), (Join-Path $Stage 'launcher.res')
 
 foreach ($f in 'BUILD.bat', 'recomplauncher.json', 'LICENSE') { Copy-Item (Join-Path $Repo $f) $Stage }
 Get-Content -Raw (Join-Path $Stage 'recomplauncher.json') | ConvertFrom-Json | Out-Null   # must parse

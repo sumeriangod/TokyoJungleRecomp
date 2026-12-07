@@ -6,7 +6,7 @@
 
 <a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
-[**Download BUILD.bat**](../../releases/latest) · [Quick start](#quick-start) · [Controls](#controls) · [How it works](#how-it-works)
+[**Download**](../../releases/latest) · [Quick start](#quick-start) · [Controls](#controls) · [How it works](#how-it-works)
 
 ![Tokyo Jungle running natively, the title screen](assets/title-screen.gif)
 
@@ -27,29 +27,25 @@ You need Windows 10/11 (64-bit), about 10 GB free, and **your own copy** of Toky
 license file: the North American (`NPUA80523`) or the European (`NPEA00275`) PSN release, v1.00
 (without the 1.01 update).
 
-1. Make a new folder and put these three things in it:
+1. Unzip the release zip (from the Releases page) in a new folder and open **`TokyoJungle.exe`**.
+2. **Game folder:** choose your extracted game, the folder with `PARAM.SFO` and `USRDIR` inside.
+   The launcher tells you which release it is.
+3. **License:** the launcher finds your `.rap` in the game folder, the folder above it or next to
+   `TokyoJungle.exe`; otherwise add it with the button:
+   `UP9000-NPUA80523_00-TOKYOJUNGLE00001.rap` (North America) or
+   `EP9000-NPEA00275_00-00000020120613AR.rap` (Europe).
+4. Press **Build the game** and wait. The first build takes **30–60 minutes**; the window shows the
+   step it is on. When it's done, the normal launcher window appears: pick the resolution and play.
 
-   ```
-   📁 My Tokyo Jungle
-   ├── BUILD.bat                                   ← from the Releases page
-   ├── 📁 NPUA80523 or NPEA00275                   ← your extracted game (any name)
-   │   ├── PARAM.SFO
-   │   └── 📁 USRDIR  (EBOOT.BIN, data\ ...)
-   └── your license:
-         UP9000-NPUA80523_00-TOKYOJUNGLE00001.rap  (North America)
-         EP9000-NPEA00275_00-00000020120613AR.rap  (Europe)
-   ```
+That's it. If something goes wrong, **Build log** opens the full log (`build.log` in the same folder).
 
-   The build finds out which release it is from `PARAM.SFO`.
-
-2. Double-click **`BUILD.bat`** and wait. The first build takes **30–60 minutes**.
-3. Open **`TokyoJungle.exe`**, pick the resolution and window mode, and play.
-
-That's it. If something goes wrong, the full log is in `build.log` in the same folder.
+**Without the launcher:** put `BUILD.bat`, your extracted game folder (any name) and its `.rap` in
+one folder, double-click **`BUILD.bat`** and wait; then open **`TokyoJungle.exe`**.
 
 **With [RecompLauncher](https://recomplauncher.com):** install Tokyo Jungle Recompiled there and pick your
 game folder (put the `.rap` inside it). The launcher runs the same build on its setup screen, and Play
-opens the game's own launcher window (below).
+opens the game's own launcher window (below). In RecompLauncher's big-picture mode the game starts
+straight away in full screen, with the choices last saved in that window.
 
 <details>
 <summary><b>What BUILD.bat does</b></summary>
@@ -74,7 +70,8 @@ its decrypted contents (the original is kept as `tj.edat.original`).
 
 ## The launcher
 
-`TokyoJungle.exe` opens a window before the game, with your copy's own `PIC1.PNG` art on top:
+Until the game is built, `TokyoJungle.exe` shows the setup screen of the [Quick start](#quick-start).
+Then it opens a window before the game, with your copy's own `PIC1.PNG` art on top:
 
 | Option | Choices |
 |---|---|
@@ -137,7 +134,7 @@ finishes first.
 | Problem | What to do |
 |---|---|
 | `BUILD.bat` stops with an error | Read the last lines of `build.log`. Run `BUILD.bat` again after fixing it; finished steps are skipped. |
-| "no folder with USRDIR\EBOOT.BIN" | The game folder must sit **directly** in the same folder as `BUILD.bat`. |
+| "no folder with USRDIR\EBOOT.BIN" | The game folder must sit **directly** in the same folder as `BUILD.bat`, or be chosen in the launcher. |
 | "RPCS3 did not decrypt the EBOOT" | The `.rap` isn't this copy's license (`UP9000-NPUA80523_00-TOKYOJUNGLE00001` or `EP9000-NPEA00275_00-00000020120613AR`). |
 | "the decrypted EBOOT is not the supported one" | A different game version: only v1.00 of `NPUA80523` or `NPEA00275` is supported, without the 1.01 update. |
 | Movies are skipped | `engine\ffmpeg.exe` is missing; run `BUILD.bat` again. |

@@ -34,13 +34,17 @@
 #include <dwmapi.h>
 #include <shellapi.h>
 #include <wincodec.h>
+#include <shobjidl.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <wchar.h>
 
 #define MAXP 1024
 
 enum { ID_RES_720 = 101, ID_RES_2K, ID_RES_4K, ID_WINDOWED, ID_FULLSCREEN, ID_LANG, ID_FPS,
-       ID_SKIP, ID_SAVES, ID_LOGS, ID_QUIT, ID_PLAY, ID_LAST };
+       ID_SKIP, ID_SAVES, ID_LOGS, ID_QUIT, ID_PLAY,
+       ID_FOLDER, ID_RAP, ID_BUILD, ID_BUILDLOG,   /* the setup screen */
+       ID_LAST };
 
 typedef struct {
     int scale;       /* 1: 1280x720, 2: 2560x1440, 3: 3840x2160 (full screen on a 4K monitor) */
@@ -84,6 +88,20 @@ static wchar_t g_logs[MAXP];
 static wchar_t g_art[MAXP];   /* the game's PIC1.PNG */
 static Settings g_settings;
 static int g_play;
+
+/* Setup screen, shown instead of the settings when the game isn't built yet (or its folder
+ * moved): the game folder, its license, then BUILD.bat with a progress bar. */
+static int g_setup;                  /* 1: the window shows the setup steps */
+static wchar_t g_game[MAXP];         /* the chosen game folder, "" if none */
+static const wchar_t* g_release;     /* L"NPUA80523" / L"NPEA00275"; NULL: g_game isn't one */
+static wchar_t g_rap[MAXP];          /* the license found for it, "" if none */
+static HANDLE g_build_job;           /* BUILD.bat and everything it starts: closing it stops them */
+static int g_building, g_build_ok, g_build_failed;
+static double g_build_frac;
+static wchar_t g_build_step[256], g_build_error[512];
+static ULONGLONG g_build_start;
+#define WM_BUILD_PROGRESS (WM_APP + 1)  /* wp: fraction x 1000, lp: malloc'd wide text */
+#define WM_BUILD_DONE     (WM_APP + 2)  /* wp: BUILD.bat's exit code */
 
 static int exists(const wchar_t* p) {
     return GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES;
@@ -181,25 +199,29 @@ static void step_language(int dir) {
 #define C_ACCENT      RGB(0x86, 0xb8, 0x3c)
 #define C_ACCENT_HOT  RGB(0x9b, 0xcc, 0x50)
 #define C_ON_ACCENT   RGB(0x0f, 0x14, 0x0a)
+#define C_ERR         RGB(0xe8, 0x7a, 0x6e)
 
 static int g_dpi = 96;
 #define S(x) MulDiv((x), g_dpi, 96)
 
 /* Layout in 96-DPI pixels. */
 enum { WIN_W = 560, MARGIN = 28, BANNER_H = 200, GAP = 10, TOGGLE_H = 38, BUTTON_H = 40,
-       LABEL_H = 22, RES_HINT_H = 40, DISPLAY_HINT_H = 20, LANG_HINT_H = 20, SKIP_H = 28 };
+       LABEL_H = 22, RES_HINT_H = 40, DISPLAY_HINT_H = 20, LANG_HINT_H = 20, SKIP_H = 28,
+       SETUP_HINT_H = 20, PROGRESS_H = 12, BUILD_HINT_H = 40 };
 
 static HFONT g_f_title, g_f_sub, g_f_label, g_f_button, g_f_play, g_f_hint, g_f_arrow;
 static HBRUSH g_bg;
 static HBITMAP g_banner;
 static HWND g_hot;   /* button under the mouse */
 static int g_y_res, g_y_display, g_y_lang;
+static int g_y_folder, g_y_rap, g_y_build;   /* setup screen */
 
 static const wchar_t* const g_names[ID_LAST - ID_RES_720] = {
     L"1280 \x00D7 720", L"2560 \x00D7 1440", L"3840 \x00D7 2160", L"Window", L"Full screen", L"Language",
     L"Show the FPS counter (F2 in the game changes it too)",
     L"Start the game directly next time (hold Shift to see this window)",
     L"Saves", L"Logs", L"Quit", L"Play",
+    L"Game folder", L"License", L"Build the game", L"Build log",
 };
 
 static HFONT font(int px, int weight, const wchar_t* face) {
@@ -315,6 +337,8 @@ static void text_at(HDC dc, HFONT f, COLORREF c, int x, int y, int w, int h, con
     DrawTextW(dc, s, -1, &r, fmt | DT_NOPREFIX);
 }
 
+static void paint_setup(HDC mem, int m, int w);
+
 static void paint(HWND hwnd, HDC dc) {
     RECT rc;
     GetClientRect(hwnd, &rc);
@@ -336,6 +360,9 @@ static void paint(HWND hwnd, HDC dc) {
     text_at(mem, g_f_title, C_TEXT, m, ty, w, S(56), L"TOKYO JUNGLE", DT_LEFT | DT_SINGLELINE);
     text_at(mem, g_f_sub, C_DIM, m, ty + S(52), w, S(24), L"Recompiled for PC", DT_LEFT | DT_SINGLELINE);
 
+    if (g_setup) {
+        paint_setup(mem, m, w);
+    } else {
     text_at(mem, g_f_label, C_DIM, m, g_y_res, w, S(18), L"RESOLUTION", DT_LEFT | DT_SINGLELINE);
     text_at(mem, g_f_hint, C_DIM, m, g_y_res + S(LABEL_H + TOGGLE_H + 8), w, S(RES_HINT_H),
             g_4k_ok ? L"1280 \x00D7 720 is the PS3's own and lighter. The others are sharper; "
@@ -349,6 +376,7 @@ static void paint(HWND hwnd, HDC dc) {
         text_at(mem, g_f_label, C_DIM, m, g_y_lang, w, S(18), L"LANGUAGE", DT_LEFT | DT_SINGLELINE);
         text_at(mem, g_f_hint, C_DIM, m, g_y_lang + S(LABEL_H + TOGGLE_H + 8), w, S(LANG_HINT_H),
                 L"The languages your copy of the game has.", DT_LEFT | DT_SINGLELINE);
+    }
     }
 
     BitBlt(dc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
@@ -366,6 +394,58 @@ static void fill_round(HDC dc, const RECT* r, COLORREF fill, COLORREF line, int 
     SelectObject(dc, op);
     DeleteObject(b);
     DeleteObject(p);
+}
+
+static const wchar_t* release_rap(const wchar_t* release) {
+    return release && !wcscmp(release, L"NPEA00275") ? L"EP9000-NPEA00275_00-00000020120613AR.rap"
+                                                     : L"UP9000-NPUA80523_00-TOKYOJUNGLE00001.rap";
+}
+
+/* The setup screen's labels, hints and progress bar (the buttons draw themselves). */
+static void paint_setup(HDC mem, int m, int w) {
+    const UINT one = DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS;
+    const int hint_y = S(LABEL_H + TOGGLE_H + 8);
+    text_at(mem, g_f_label, C_DIM, m, g_y_folder, w, S(18), L"GAME FOLDER", one);
+    const int bad_folder = g_game[0] && !g_release;
+    text_at(mem, g_f_hint, bad_folder ? C_ERR : C_DIM, m, g_y_folder + hint_y, w, S(SETUP_HINT_H),
+            !g_game[0] ? L"The folder you extracted from your PKG, with PARAM.SFO and USRDIR inside."
+            : bad_folder ? L"Not Tokyo Jungle: choose the folder with PARAM.SFO and USRDIR inside."
+            : !wcscmp(g_release, L"NPEA00275") ? L"European release (NPEA00275)."
+                                               : L"North American release (NPUA80523).", one);
+
+    wchar_t rap_hint[160];
+    if (g_rap[0]) swprintf(rap_hint, 160, L"Found: it unlocks your copy for the build.");
+    else swprintf(rap_hint, 160, L"Your copy's %ls.", g_release ? release_rap(g_release) : L".rap file");
+    text_at(mem, g_f_label, C_DIM, m, g_y_rap, w, S(18), L"LICENSE", one);
+    text_at(mem, g_f_hint, C_DIM, m, g_y_rap + hint_y, w, S(SETUP_HINT_H), rap_hint, one);
+
+    text_at(mem, g_f_label, C_DIM, m, g_y_build, w, S(18), L"BUILD", one);
+    RECT bar = { m, g_y_build + S(LABEL_H), m + w, g_y_build + S(LABEL_H + PROGRESS_H) };
+    fill_round(mem, &bar, C_PANEL, C_PANEL, S(PROGRESS_H));
+    const double f = g_build_ok ? 1.0 : g_build_frac;
+    if (f > 0.0) {
+        RECT done = bar;
+        done.right = bar.left + (LONG)((bar.right - bar.left) * (f > 1.0 ? 1.0 : f));
+        if (done.right - done.left < S(PROGRESS_H)) done.right = done.left + S(PROGRESS_H);
+        fill_round(mem, &done, g_build_failed ? C_ERR : C_ACCENT, g_build_failed ? C_ERR : C_ACCENT,
+                   S(PROGRESS_H));
+    }
+    wchar_t status[700];
+    COLORREF color = C_DIM;
+    if (g_build_failed) {
+        swprintf(status, 700, L"%ls", g_build_error);
+        color = C_ERR;
+    } else if (g_building) {
+        const ULONGLONG s = (GetTickCount64() - g_build_start) / 1000;
+        swprintf(status, 700, L"%ls  \x00B7  %llu:%02llu", g_build_step[0] ? g_build_step : L"Starting",
+                 s / 60, s % 60);
+        color = C_TEXT;
+    } else {
+        swprintf(status, 700, L"The first build takes 30\x2013" L"60 minutes and installs the tools it "
+                 L"needs; Windows may ask for permission.");
+    }
+    text_at(mem, g_f_hint, color, m, g_y_build + S(LABEL_H + PROGRESS_H + 8), w, S(BUILD_HINT_H),
+            status, DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS);
 }
 
 static void draw_button(const DRAWITEMSTRUCT* d) {
@@ -415,14 +495,29 @@ static void draw_button(const DRAWITEMSTRUCT* d) {
         SelectObject(mem, g_f_arrow);
         DrawTextW(mem, L"\x2039", -1, &a, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         DrawTextW(mem, L"\x203A", -1, &a, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    } else if (id == ID_FOLDER || id == ID_RAP) {
+        /* A path picker: the path (or what to pick), left-aligned. */
+        const int off = (d->itemState & ODS_DISABLED) != 0;
+        fill_round(mem, &r, !off && (hot || down) ? C_PANEL_HOT : C_PANEL,
+                   !off && (hot || down) ? C_PANEL_HOT : C_PANEL, S(10));
+        const wchar_t* rap_name = wcsrchr(g_rap, L'\\');
+        const wchar_t* text = id == ID_FOLDER
+            ? (g_game[0] ? g_game : L"Choose the extracted game folder\x2026")
+            : (g_rap[0] ? (rap_name ? rap_name + 1 : g_rap) : L"Add your license file (.rap)\x2026");
+        RECT t = { r.left + S(14), r.top, r.right - S(14), r.bottom };
+        SelectObject(mem, g_f_button);
+        SetTextColor(mem, off ? C_DIM : C_TEXT);
+        DrawTextW(mem, text, -1, &t, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_PATH_ELLIPSIS);
     } else {
-        const int accent = id == ID_PLAY || is_on(id);
+        const int off = (d->itemState & ODS_DISABLED) != 0;
+        const int accent = !off && (id == ID_PLAY || id == ID_BUILD || is_on(id));
         COLORREF fill = accent ? (hot || down ? C_ACCENT_HOT : C_ACCENT)
-                               : (hot || down ? C_PANEL_HOT : C_PANEL);
+                               : (!off && (hot || down) ? C_PANEL_HOT : C_PANEL);
         fill_round(mem, &r, fill, fill, S(10));
-        SelectObject(mem, id == ID_PLAY ? g_f_play : g_f_button);
-        SetTextColor(mem, accent ? C_ON_ACCENT : C_TEXT);
-        DrawTextW(mem, name, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        SelectObject(mem, id == ID_PLAY || id == ID_BUILD ? g_f_play : g_f_button);
+        SetTextColor(mem, off ? C_DIM : accent ? C_ON_ACCENT : C_TEXT);
+        DrawTextW(mem, id == ID_BUILD && g_building ? L"Building\x2026" : name, -1, &r,
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
     }
     if ((d->itemState & ODS_FOCUS) && !(d->itemState & ODS_NOFOCUSRECT)) {
         HPEN p = CreatePen(PS_SOLID, S(2), C_TEXT);
@@ -484,8 +579,229 @@ static void add(HWND parent, int id, int x, int y, int w, int h) {
     SetWindowSubclass(c, button_proc, 0, 0);
 }
 
+/* ---- setup screen: game folder, license, build ---------------------------- */
+
+/* L"NPUA80523" or L"NPEA00275" when dir is an extracted Tokyo Jungle (PARAM.SFO and
+ * USRDIR\EBOOT.BIN), else NULL. BUILD.bat checks the version (v1.00) itself. */
+static const wchar_t* game_release(const wchar_t* dir) {
+    wchar_t p[MAXP];
+    char sfo[4096];
+    DWORD n = 0;
+    swprintf(p, MAXP, L"%ls\\USRDIR\\EBOOT.BIN", dir);
+    if (!dir[0] || !exists(p)) return NULL;
+    swprintf(p, MAXP, L"%ls\\PARAM.SFO", dir);
+    HANDLE f = CreateFileW(p, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) return NULL;
+    ReadFile(f, sfo, sizeof sfo, &n, NULL);
+    CloseHandle(f);
+    for (DWORD i = 0; i + 9 <= n; i++) {
+        if (!memcmp(sfo + i, "NPUA80523", 9)) return L"NPUA80523";
+        if (!memcmp(sfo + i, "NPEA00275", 9)) return L"NPEA00275";
+    }
+    return NULL;
+}
+
+/* The license where BUILD.bat looks for it (the game folder, the folder above it, next to
+ * this launcher): this release's file by name first, else any .rap. */
+static void find_rap(void) {
+    wchar_t dirs[3][MAXP], pattern[MAXP];
+    g_rap[0] = 0;
+    if (!g_release) return;
+    wcscpy(dirs[0], g_game);
+    wcscpy(dirs[1], g_game);
+    wchar_t* slash = wcsrchr(dirs[1], L'\\');
+    if (slash) *slash = 0;
+    wcscpy(dirs[2], g_base);
+    const wchar_t* names[] = { release_rap(g_release), L"*.rap" };
+    for (int n = 0; n < 2 && !g_rap[0]; n++)
+        for (int d = 0; d < 3 && !g_rap[0]; d++) {
+            WIN32_FIND_DATAW fd;
+            swprintf(pattern, MAXP, L"%ls\\%ls", dirs[d], names[n]);
+            HANDLE h = FindFirstFileW(pattern, &fd);
+            if (h != INVALID_HANDLE_VALUE) {
+                swprintf(g_rap, MAXP, L"%ls\\%ls", dirs[d], fd.cFileName);
+                FindClose(h);
+            }
+        }
+}
+
+/* After a change: what was picked, what can be clicked, what screen readers hear. */
+static void setup_refresh(HWND hwnd) {
+    g_release = game_release(g_game);
+    find_rap();
+    EnableWindow(GetDlgItem(hwnd, ID_FOLDER), !g_building);
+    EnableWindow(GetDlgItem(hwnd, ID_RAP), !g_building && g_release);
+    EnableWindow(GetDlgItem(hwnd, ID_BUILD), !g_building && g_release && g_rap[0]);
+    wchar_t text[MAXP + 32];
+    swprintf(text, MAXP + 32, L"Game folder: %ls", g_game[0] ? g_game : L"not chosen");
+    SetWindowTextW(GetDlgItem(hwnd, ID_FOLDER), text);
+    swprintf(text, MAXP + 32, L"License: %ls", g_rap[0] ? g_rap : L"not found");
+    SetWindowTextW(GetDlgItem(hwnd, ID_RAP), text);
+    for (int id = ID_FOLDER; id <= ID_BUILDLOG; id++) InvalidateRect(GetDlgItem(hwnd, id), NULL, FALSE);
+    InvalidateRect(hwnd, NULL, FALSE);
+}
+
+/* Windows' own picker: a folder, or a .rap file. */
+static int pick_path(HWND owner, int folder, wchar_t* out) {
+    IFileOpenDialog* dlg = NULL;
+    int ok = 0;
+    if (FAILED(CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER,
+                                &IID_IFileOpenDialog, (void**)&dlg)))
+        return 0;
+    FILEOPENDIALOGOPTIONS opts = 0;
+    IFileOpenDialog_GetOptions(dlg, &opts);
+    IFileOpenDialog_SetOptions(dlg, opts | FOS_FORCEFILESYSTEM | (folder ? FOS_PICKFOLDERS : 0));
+    if (folder) {
+        IFileOpenDialog_SetTitle(dlg, L"The extracted Tokyo Jungle folder (PARAM.SFO, USRDIR)");
+    } else {
+        static const COMDLG_FILTERSPEC types[] = { { L"PS3 license (*.rap)", L"*.rap" } };
+        IFileOpenDialog_SetFileTypes(dlg, 1, types);
+        IFileOpenDialog_SetTitle(dlg, L"Your Tokyo Jungle license (.rap)");
+    }
+    IShellItem* item = NULL;
+    PWSTR path = NULL;
+    if (SUCCEEDED(IFileOpenDialog_Show(dlg, owner)) &&
+        SUCCEEDED(IFileOpenDialog_GetResult(dlg, &item)) &&
+        SUCCEEDED(IShellItem_GetDisplayName(item, SIGDN_FILESYSPATH, &path)) && path) {
+        wcsncpy(out, path, MAXP - 1);
+        out[MAXP - 1] = 0;
+        strip_trailing_slashes(out);
+        ok = 1;
+    }
+    if (path) CoTaskMemFree(path);
+    if (item) IShellItem_Release(item);
+    IFileOpenDialog_Release(dlg);
+    return ok;
+}
+
+typedef struct { HANDLE pipe, process; HWND hwnd; } BuildRun;
+
+/* Reads BUILD.bat's output: "progress <0..1> <text>" lines become WM_BUILD_PROGRESS
+ * (tj_build_all.ps1 -Progress prints them; errors start with "ERROR:"). Then WM_BUILD_DONE. */
+static DWORD WINAPI build_reader(LPVOID arg) {
+    BuildRun* run = (BuildRun*)arg;
+    char buf[4096], line[1024];
+    size_t len = 0;
+    DWORD n;
+    while (ReadFile(run->pipe, buf, sizeof buf, &n, NULL) && n) {
+        for (DWORD i = 0; i < n; i++) {
+            if (buf[i] != '\n' && len < sizeof line - 1) { if (buf[i] != '\r') line[len++] = buf[i]; continue; }
+            if (buf[i] != '\n') continue;   /* an over-long line: keep its start */
+            line[len] = 0;
+            len = 0;
+            double frac;
+            int at = 0;
+            if (sscanf(line, "progress %lf %n", &frac, &at) == 1 && at > 0) {
+                wchar_t* text = (wchar_t*)malloc(1024 * sizeof(wchar_t));
+                if (!text) continue;
+                MultiByteToWideChar(CP_ACP, 0, line + at, -1, text, 1024);
+                PostMessageW(run->hwnd, WM_BUILD_PROGRESS,
+                             (WPARAM)(frac >= 0.0 && frac <= 1.0 ? frac * 1000.0 : 2000.0), (LPARAM)text);
+            }
+        }
+    }
+    WaitForSingleObject(run->process, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(run->process, &code);
+    CloseHandle(run->process);
+    CloseHandle(run->pipe);
+    PostMessageW(run->hwnd, WM_BUILD_DONE, code, 0);
+    free(run);
+    return 0;
+}
+
+/* Starts BUILD.bat -Progress -Game <folder> without a window, in a job that closing
+ * g_build_job ends (BUILD.bat starts PowerShell, compilers, RPCS3...). */
+static int build_start(HWND hwnd) {
+    wchar_t bat[MAXP], cmd[3 * MAXP];
+    join(bat, g_base, L"BUILD.bat");
+    if (!exists(bat)) {
+        swprintf(g_build_error, 512, L"BUILD.bat is missing next to TokyoJungle.exe: download the "
+                 L"release zip again.");
+        g_build_failed = 1;
+        return 0;
+    }
+    swprintf(cmd, 3 * MAXP, L"cmd.exe /d /s /c \"\"%ls\" -Progress -Game \"%ls\"\"", bat, g_game);
+    SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
+    HANDLE rd = NULL, wr = NULL;
+    if (!CreatePipe(&rd, &wr, &sa, 0)) return 0;
+    SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+    HANDLE in = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
+                            OPEN_EXISTING, 0, NULL);
+    STARTUPINFOW si = { sizeof si };
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = in;
+    si.hStdOutput = wr;
+    si.hStdError = wr;
+    SetEnvironmentVariableW(L"TJ_NO_PAUSE", L"1");   /* BUILD.bat ends without "pause" */
+    g_build_job = CreateJobObjectW(NULL, NULL);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim;
+    memset(&lim, 0, sizeof lim);
+    lim.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (g_build_job)
+        SetInformationJobObject(g_build_job, JobObjectExtendedLimitInformation, &lim, sizeof lim);
+    PROCESS_INFORMATION pi;
+    const BOOL started = CreateProcessW(NULL, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED,
+                                        NULL, g_base, &si, &pi);
+    CloseHandle(wr);
+    if (in != INVALID_HANDLE_VALUE) CloseHandle(in);
+    if (!started) {
+        CloseHandle(rd);
+        swprintf(g_build_error, 512, L"Could not start BUILD.bat (error %lu).", GetLastError());
+        g_build_failed = 1;
+        return 0;
+    }
+    if (g_build_job) AssignProcessToJobObject(g_build_job, pi.hProcess);
+    ResumeThread(pi.hThread);
+    CloseHandle(pi.hThread);
+    BuildRun* run = (BuildRun*)malloc(sizeof *run);
+    run->pipe = rd;
+    run->process = pi.hProcess;
+    run->hwnd = hwnd;
+    HANDLE t = CreateThread(NULL, 0, build_reader, run, 0, NULL);
+    if (t) CloseHandle(t);
+    g_building = 1;
+    g_build_failed = 0;
+    g_build_frac = 0.0;
+    g_build_step[0] = g_build_error[0] = 0;
+    g_build_start = GetTickCount64();
+    SetTimer(hwnd, 1, 1000, NULL);   /* the elapsed time */
+    return 1;
+}
+
+/* Quit while building: ask, then end BUILD.bat and everything it started. */
+static int stop_build_ok(HWND hwnd) {
+    if (!g_building) return 1;
+    if (MessageBoxW(hwnd, L"Stop the build?\n\nRun it again later: the steps already done are skipped.",
+                    L"Tokyo Jungle", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
+        return 0;
+    if (g_build_job) { CloseHandle(g_build_job); g_build_job = NULL; }
+    g_building = 0;
+    return 1;
+}
+
+static int layout_setup(HWND hwnd) {
+    const int full = WIN_W - 2 * MARGIN;
+    int y = BANNER_H + 22;
+    g_y_folder = S(y);
+    y += LABEL_H;
+    add(hwnd, ID_FOLDER, MARGIN, y, full, TOGGLE_H);
+    y += TOGGLE_H + 8 + SETUP_HINT_H + 14;
+    g_y_rap = S(y);
+    y += LABEL_H;
+    add(hwnd, ID_RAP, MARGIN, y, full, TOGGLE_H);
+    y += TOGGLE_H + 8 + SETUP_HINT_H + 14;
+    g_y_build = S(y);
+    y += LABEL_H + PROGRESS_H + 8 + BUILD_HINT_H + 18;
+    add(hwnd, ID_BUILDLOG, MARGIN, y, 120, BUTTON_H);
+    add(hwnd, ID_QUIT, WIN_W - MARGIN - 180 - GAP - 92, y, 92, BUTTON_H);
+    add(hwnd, ID_BUILD, WIN_W - MARGIN - 180, y, 180, BUTTON_H);
+    return y + BUTTON_H + MARGIN;
+}
+
 /* Creates the buttons from the top down; returns the window's client height. */
 static int layout(HWND hwnd) {
+    if (g_setup) return layout_setup(hwnd);
     const int half = (WIN_W - 2 * MARGIN - GAP) / 2;
     int y = BANNER_H + 22;
     g_y_res = S(y);
@@ -532,10 +848,49 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         const int w = r.right - r.left, h = r.bottom - r.top;
         SetWindowPos(hwnd, NULL, (GetSystemMetrics(SM_CXSCREEN) - w) / 2,
                      (GetSystemMetrics(SM_CYSCREEN) - h) / 2, w, h, SWP_NOZORDER);
-        refresh_choices(hwnd);
-        SetFocus(GetDlgItem(hwnd, ID_PLAY));
+        if (g_setup) {
+            setup_refresh(hwnd);
+            SetFocus(GetDlgItem(hwnd, g_release && g_rap[0] ? ID_BUILD : ID_FOLDER));
+        } else {
+            refresh_choices(hwnd);
+            SetFocus(GetDlgItem(hwnd, ID_PLAY));
+        }
         return 0;
     }
+    case WM_BUILD_PROGRESS: {
+        wchar_t* text = (wchar_t*)lp;
+        if (wp <= 1000) g_build_frac = wp / 1000.0;
+        if (text) {
+            if (!wcsncmp(text, L"ERROR:", 6)) {
+                const wchar_t* e = text + 6;
+                while (*e == L' ') e++;
+                swprintf(g_build_error, 512, L"The build stopped: %ls  (Build log: the details.)", e);
+            } else {
+                swprintf(g_build_step, 256, L"%ls", text);
+            }
+            free(text);
+        }
+        InvalidateRect(hwnd, NULL, FALSE);
+        return 0;
+    }
+    case WM_BUILD_DONE:
+        KillTimer(hwnd, 1);
+        g_building = 0;
+        if (g_build_job) { CloseHandle(g_build_job); g_build_job = NULL; }
+        if (wp == 0) {             /* built: the settings screen comes next */
+            g_build_ok = 1;
+            DestroyWindow(hwnd);
+            return 0;
+        }
+        g_build_failed = 1;
+        if (!g_build_error[0])
+            swprintf(g_build_error, 512, L"The build stopped (exit code %lu): see the build log.",
+                     (unsigned long)wp);
+        setup_refresh(hwnd);
+        return 0;
+    case WM_TIMER:
+        InvalidateRect(hwnd, NULL, FALSE);
+        return 0;
     case WM_ERASEBKGND:
         return 1;
     case WM_PAINT: {
@@ -574,21 +929,61 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         case ID_FPS:        g_settings.show_fps = !g_settings.show_fps; break;
         case ID_SAVES:      open_folder(g_saves); break;
         case ID_LOGS:       open_folder(g_logs); break;
+        case ID_FOLDER: {
+            wchar_t path[MAXP];
+            if (!g_building && pick_path(hwnd, 1, path)) {
+                wcscpy(g_game, path);
+                join(g_art, g_game, L"PIC1.PNG");     /* the banner follows the folder */
+                if (g_banner) DeleteObject(g_banner);
+                g_banner = load_banner(g_art, S(WIN_W), S(BANNER_H));
+                g_build_failed = 0;
+                setup_refresh(hwnd);
+            }
+            return 0;
+        }
+        case ID_RAP: {
+            wchar_t path[MAXP], dst[MAXP];
+            if (!g_building && g_release && pick_path(hwnd, 0, path)) {
+                const wchar_t* name = wcsrchr(path, L'\\');
+                swprintf(dst, MAXP, L"%ls\\%ls", g_game, name ? name + 1 : path);
+                if (_wcsicmp(path, dst) && !CopyFileW(path, dst, FALSE))
+                    fail(L"Could not copy the license into the game folder:", dst);
+                setup_refresh(hwnd);
+            }
+            return 0;
+        }
+        case ID_BUILD:
+            if (!g_building && g_release && g_rap[0]) build_start(hwnd);
+            setup_refresh(hwnd);
+            return 0;
+        case ID_BUILDLOG: {
+            wchar_t log[MAXP];
+            join(log, g_base, L"build.log");
+            ShellExecuteW(hwnd, L"open", exists(log) ? log : g_base, NULL, NULL, SW_SHOWNORMAL);
+            return 0;
+        }
+        case IDOK:                 /* Enter: Build on the setup screen, else Play */
+            if (g_setup) {
+                SendMessageW(hwnd, WM_COMMAND, ID_BUILD, 0);
+                return 0;
+            }
+            g_play = 1;
+            DestroyWindow(hwnd);
+            return 0;
         case ID_PLAY:
-        case IDOK:
             g_play = 1;
             DestroyWindow(hwnd);
             return 0;
         case ID_QUIT:
         case IDCANCEL:
-            DestroyWindow(hwnd);
+            if (stop_build_ok(hwnd)) DestroyWindow(hwnd);
             return 0;
         }
         if (id >= ID_RES_720 && id <= ID_SKIP) refresh_choices(hwnd);
         return 0;
     }
     case WM_CLOSE:
-        DestroyWindow(hwnd);
+        if (stop_build_ok(hwnd)) DestroyWindow(hwnd);
         return 0;
     case WM_DESTROY:
         PostQuitMessage(0);
@@ -613,14 +1008,17 @@ static int show_settings(HINSTANCE inst) {
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     g_banner = load_banner(g_art, S(WIN_W), S(BANNER_H));
 
-    WNDCLASSW wc = {0};
+    WNDCLASSEXW wc = { sizeof wc };
     wc.lpfnWndProc = settings_proc;
     wc.hInstance = inst;
     wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
     wc.hbrBackground = g_bg;
-    wc.hIcon = LoadIconW(NULL, IDI_APPLICATION);
+    wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));   /* launcher.rc */
+    wc.hIconSm = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON),
+                                   GetSystemMetrics(SM_CYSMICON), 0);
+    if (!wc.hIcon) wc.hIcon = LoadIconW(NULL, IDI_APPLICATION);
     wc.lpszClassName = L"TokyoJungleLauncher";
-    RegisterClassW(&wc);
+    RegisterClassExW(&wc);
 
     HWND hwnd = CreateWindowW(wc.lpszClassName, L"Tokyo Jungle",
                               WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN,
@@ -641,8 +1039,9 @@ static int show_settings(HINSTANCE inst) {
     }
     HFONT fonts[] = { g_f_title, g_f_sub, g_f_label, g_f_button, g_f_play, g_f_hint, g_f_arrow };
     for (size_t i = 0; i < sizeof fonts / sizeof fonts[0]; i++) DeleteObject(fonts[i]);
-    if (g_banner) DeleteObject(g_banner);
-    return g_play;
+    if (g_banner) { DeleteObject(g_banner); g_banner = NULL; }
+    g_hot = NULL;
+    return g_setup ? g_build_ok : g_play;
 }
 
 /* ---- RecompLauncher setup step (--prepare) --------------------------------- */
@@ -727,42 +1126,60 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
     }
     if (wcsstr(selfname, L"2K") || wcsstr(selfname, L"2k")) arg_2k = 1;
     if (arg_prepare) return prepare(arg_game);
+    /* RecompLauncher's big-picture (TV, controller) mode: no window to click through, full screen. */
+    wchar_t rl_mode[32];
+    if (GetEnvironmentVariableW(L"RECOMPLAUNCHER_MODE", rl_mode, 32) && !_wcsicmp(rl_mode, L"bigpicture"))
+        arg_full = 1;
     const int shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
 
-    /* Locate the engine folder and the recompiled executable. */
-    wchar_t engine[MAXP], exe[MAXP], tmp[MAXP];
-    const wchar_t* engine_dirs[] = { L"engine", L"build\\tokyojungle" };
-    const wchar_t* exe_names[]   = { L"tokyojungle.exe", L"build-clang\\tokyojungle.exe" };
-    int found = 0;
-    for (int i = 0; i < 2 && !found; i++) {
-        join(engine, g_base, engine_dirs[i]);
-        for (int j = 0; j < 2 && !found; j++) {
-            join(exe, engine, exe_names[j]);
-            if (exists(exe)) found = 1;
+    /* A rebuild while this launcher ran left its old copy here. */
+    wchar_t engine[MAXP], exe[MAXP], tmp[MAXP], game[MAXP];
+    join(tmp, g_base, L"TokyoJungle.exe.old");
+    DeleteFileW(tmp);
+
+    /* The recompiled game and its game folder. When the game isn't built yet (or the folder
+     * it was built from moved), the setup screen asks for the folder and runs the build. */
+    for (int attempt = 0; ; attempt++) {
+        const wchar_t* engine_dirs[] = { L"engine", L"build\\tokyojungle" };
+        const wchar_t* exe_names[]   = { L"tokyojungle.exe", L"build-clang\\tokyojungle.exe" };
+        int built = 0;
+        for (int i = 0; i < 2 && !built; i++) {
+            join(engine, g_base, engine_dirs[i]);
+            for (int j = 0; j < 2 && !built; j++) {
+                join(exe, engine, exe_names[j]);
+                if (exists(exe)) built = 1;
+            }
         }
-    }
-    if (!found)
-        return fail(L"The game (tokyojungle.exe) is not in engine\\ or build\\tokyojungle\\ next to this launcher.", g_base);
+        join(tmp, engine, L"input\\EBOOT.ELF");
+        if (!exists(tmp)) built = 0;
+        join(tmp, engine, L"input\\PARAM.SFO");
+        if (!exists(tmp)) built = 0;
 
-    join(tmp, engine, L"input\\EBOOT.ELF");
-    if (!exists(tmp)) return fail(L"The decrypted EBOOT.ELF is missing:", tmp);
-    join(tmp, engine, L"input\\PARAM.SFO");
-    if (!exists(tmp)) return fail(L"PARAM.SFO is missing:", tmp);
-
-    /* Game folder: --game, else [paths] game= in launcher.ini (written by
-     * BUILD.bat; a name next to this launcher or a full path), NPUA80523 by default. */
-    wchar_t game_dir[MAXP], game[MAXP];
-    if (arg_game) {
-        wcsncpy(game_dir, arg_game, MAXP - 1);
-        game_dir[MAXP - 1] = 0;
-    } else {
-        GetPrivateProfileStringW(L"paths", L"game", L"NPUA80523", game_dir, MAXP, g_ini);
+        /* Game folder: --game, else [paths] game= in launcher.ini (written by
+         * BUILD.bat; a name next to this launcher or a full path), NPUA80523 by default. */
+        wchar_t game_dir[MAXP];
+        if (arg_game) {
+            wcsncpy(game_dir, arg_game, MAXP - 1);
+            game_dir[MAXP - 1] = 0;
+        } else {
+            GetPrivateProfileStringW(L"paths", L"game", L"NPUA80523", game_dir, MAXP, g_ini);
+        }
+        strip_trailing_slashes(game_dir);
+        if (is_absolute(game_dir)) wcscpy(game, game_dir);
+        else join(game, g_base, game_dir);
+        join(tmp, game, L"USRDIR");
+        const int game_ok = exists(tmp);
+        if (built && game_ok) break;
+        if (attempt)   /* the build finished, yet something is still missing */
+            return fail(built ? L"The extracted game folder (with USRDIR inside) is missing:"
+                              : L"The game was not built: engine\\tokyojungle.exe is missing in",
+                        built ? game : g_base);
+        g_setup = 1;
+        wcscpy(g_game, game_ok ? game : L"");
+        join(g_art, g_game, L"PIC1.PNG");
+        if (!show_settings(inst)) return 0;   /* quit, or the build failed and the player left */
+        g_setup = 0;
     }
-    strip_trailing_slashes(game_dir);
-    if (is_absolute(game_dir)) wcscpy(game, game_dir);
-    else join(game, g_base, game_dir);
-    join(tmp, game, L"USRDIR");
-    if (!exists(tmp)) return fail(L"The extracted game folder (with USRDIR inside) is missing:", game);
 
     wchar_t cache[MAXP], controls[MAXP], out_log[MAXP], err_log[MAXP];
     join(g_saves, engine, L"savedata");

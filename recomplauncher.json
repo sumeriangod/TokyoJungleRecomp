@@ -3,20 +3,22 @@
   "format": 1,
   "name": "Tokyo Jungle Recompiled",
   "repo": "sumeriangod/tokyojungle",
-  "game": {
-    "kind": "folder",
-    "label": "Your extracted Tokyo Jungle folder, North American (NPUA80523) or European (NPEA00275) PSN release, v1.00 without the update, with PARAM.SFO and USRDIR inside. Put its license (UP9000-NPUA80523_00-TOKYOJUNGLE00001.rap or EP9000-NPEA00275_00-00000020120613AR.rap) in that folder too.",
-    "check": { "file": "USRDIR/data/tj.edat" }
-  },
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your extracted Tokyo Jungle folder, North American (NPUA80523) or European (NPEA00275) PSN release, v1.00 without the update, with PARAM.SFO and USRDIR inside. Put its license (UP9000-NPUA80523_00-TOKYOJUNGLE00001.rap or EP9000-NPEA00275_00-00000020120613AR.rap) in that folder too.",
+      "formats": [{ "type": "folder" }],
+      "check": { "file": "USRDIR/data/tj.edat", "ids": ["NPUA80523", "NPEA00275"] }
+    }
+  ],
   "prepare": {
     "program": ["TokyoJungle.exe"],
-    "args": ["--prepare", "--game", "{game}"],
-    "label": "Building the game from your copy (30 to 60 minutes the first time)",
-    "timeout": 10800
+    "args": ["--prepare", "--game", "{input:game}"],
+    "label": "Building the game from your copy (30 to 60 minutes the first time)"
   },
   "start": {
     "program": ["TokyoJungle.exe"],
-    "args": ["--game", "{game}"]
+    "args": ["--game", "{input:game}"]
   },
   "saves": ["{install}/engine/savedata", "{install}/engine/controls.ini"],
   "folders": {
@@ -28,5 +30,8 @@
     { "id": "saves", "label": "Saves", "help": "Your Survival and Story saves.", "open": "saves" },
     { "id": "logs", "label": "Logs", "help": "stdout.log and stderr.log from the last session, for bug reports.", "open": "logs" },
     { "id": "shaders", "label": "Shader cache", "help": "Shaders the game has built, so later runs don't stutter. Clearing only helps if graphics look wrong after an update.", "clear": "engine/shader-cache" }
-  ]
+  ],
+  "system": {
+    "windows": { "version": "10", "graphics": { "d3d12": "11_0" } }
+  }
 }
