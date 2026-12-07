@@ -1,0 +1,484 @@
+diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
+--- a/libs/video/rsx_d3d12_backend.c
++++ b/libs/video/rsx_d3d12_backend.c
+@@ -4187,6 +4187,9 @@ void cellPad_overlay_key(int vk, long lp);
+ void cellPad_overlay_page_key(int page);
+ void cellPad_overlay_tick(void);
+ int  cellPad_overlay_render(void* bgra, unsigned pitch, unsigned w, unsigned h);
++int  cellPad_overlay_register_option(const char* label, const char* help,
++                                     const char* const* values, int count,
++                                     int (*get)(void), int (*set)(int));
+ 
+ /* ---------------------------------------------------------------------------
+  * Display-locked VBlank source (TJ_VBLANK_SOURCE=display, opt-in; the TJ
+@@ -21639,35 +21642,10 @@ static ID3D12Resource*       s_tj_ovl_upload;
+ static ID3D12DescriptorHeap* s_tj_ovl_heap;
+ static int s_tj_ovl_failed, s_tj_ovl_readable;
+ 
+-static int d3d12_overlay_ensure(void)
++/* An alpha-blended textured-quad PSO for the overlays (entry points vs/ps). */
++static ID3D12PipelineState* d3d12_overlay_pso(const char* source, size_t source_len)
+ {
+-    if (s_tj_ovl_pso) return 1;
+-    if (s_tj_ovl_failed) return 0;
+-    s_tj_ovl_failed = 1;   /* cleared once everything below exists */
+-    static const char hlsl[] =
+-        "cbuffer R : register(b0) { float4 rect; float4 r1; float4 r2; float4 r3; };\n"
+-        "Texture2D tex : register(t0);\n"
+-        "SamplerState smp : register(s0);\n"
+-        "struct VO { float4 pos : SV_POSITION; float2 uv : TEXCOORD; };\n"
+-        "VO vs(uint id : SV_VertexID) { VO o; float2 k = float2(id & 1, id >> 1);\n"
+-        "  o.pos = float4(lerp(rect.x, rect.z, k.x), lerp(rect.y, rect.w, k.y), 0, 1);\n"
+-        "  o.uv = k; return o; }\n"
+-        "float4 ps(VO i) : SV_TARGET { return tex.SampleLevel(smp, i.uv, 0); }\n";
+-    /* TJ_RENDER_SCALE draws the screen at an integer scale; nearest texels
+-     * keep the text crisp. Same VS; only the opted-in path uses it. */
+-    static const char hlsl_integer[] =
+-        "cbuffer R : register(b0) { float4 rect; float4 r1; float4 r2; float4 r3; };\n"
+-        "Texture2D tex : register(t0);\n"
+-        "struct VO { float4 pos : SV_POSITION; float2 uv : TEXCOORD; };\n"
+-        "VO vs(uint id : SV_VertexID) { VO o; float2 k = float2(id & 1, id >> 1);\n"
+-        "  o.pos = float4(lerp(rect.x, rect.z, k.x), lerp(rect.y, rect.w, k.y), 0, 1);\n"
+-        "  o.uv = k; return o; }\n"
+-        "float4 ps(VO i) : SV_TARGET {\n"
+-        "  return tex.Load(int3(min(int2(i.uv * float2(1024.0, 640.0)), int2(1023, 639)), 0)); }\n";
+-    _Static_assert(TJ_OVL_W == 1024 && TJ_OVL_H == 640,
+-                   "overlay integer-scale shader hard-codes the overlay size");
+-    const char* source = s_d3d.scale > 1 ? hlsl_integer : hlsl;
+-    const size_t source_len = s_d3d.scale > 1 ? sizeof(hlsl_integer) - 1 : sizeof(hlsl) - 1;
++    ID3D12PipelineState* pso = NULL;
+     ID3DBlob *vs = NULL, *ps = NULL, *err = NULL;
+     HRESULT hr = D3DCompile(source, source_len, "tj_overlay", NULL, NULL, "vs", "vs_5_0", 0, 0, &vs, &err);
+     if (err) {
+@@ -21706,44 +21684,53 @@ static int d3d12_overlay_ensure(void)
+         pd.DSVFormat = DXGI_FORMAT_UNKNOWN;
+         pd.SampleDesc.Count = 1;
+         hr = s_d3d.device->lpVtbl->CreateGraphicsPipelineState(
+-            s_d3d.device, &pd, &IID_ID3D12PipelineState, (void**)&s_tj_ovl_pso);
+-        if (FAILED(hr)) s_tj_ovl_pso = NULL;
++            s_d3d.device, &pd, &IID_ID3D12PipelineState, (void**)&pso);
++        if (FAILED(hr)) {
++            fprintf(stderr, "[tj-overlay] pipeline creation failed (hr=0x%08lX)\n", (unsigned long)hr);
++            pso = NULL;
++        }
+     }
+     if (vs) vs->lpVtbl->Release(vs);
+     if (ps) ps->lpVtbl->Release(ps);
++    return pso;
++}
+ 
++/* A w x h BGRA texture (starting in COPY_DEST), its upload buffer (rows of w*4
++ * bytes, a multiple of 256) and a one-SRV shader-visible heap. All or nothing. */
++static int d3d12_overlay_surface(u32 w, u32 h, ID3D12Resource** tex, ID3D12Resource** upload,
++                                 ID3D12DescriptorHeap** heap)
++{
++    *tex = NULL; *upload = NULL; *heap = NULL;
+     D3D12_HEAP_PROPERTIES hp = {0}; hp.Type = D3D12_HEAP_TYPE_DEFAULT;
+     D3D12_RESOURCE_DESC td = {0};
+     td.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+-    td.Width = TJ_OVL_W; td.Height = TJ_OVL_H; td.DepthOrArraySize = 1; td.MipLevels = 1;
++    td.Width = w; td.Height = h; td.DepthOrArraySize = 1; td.MipLevels = 1;
+     td.Format = DXGI_FORMAT_B8G8R8A8_UNORM; td.SampleDesc.Count = 1;
+-    if (s_tj_ovl_pso && FAILED(s_d3d.device->lpVtbl->CreateCommittedResource(
++    if (FAILED(s_d3d.device->lpVtbl->CreateCommittedResource(
+             s_d3d.device, &hp, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_COPY_DEST, NULL,
+-            &IID_ID3D12Resource, (void**)&s_tj_ovl_tex)))
+-        s_tj_ovl_tex = NULL;
++            &IID_ID3D12Resource, (void**)tex)))
++        *tex = NULL;
+     D3D12_HEAP_PROPERTIES hu = {0}; hu.Type = D3D12_HEAP_TYPE_UPLOAD;
+     D3D12_RESOURCE_DESC bd = {0};
+     bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+-    bd.Width = (UINT64)TJ_OVL_W * 4 * TJ_OVL_H; bd.Height = 1; bd.DepthOrArraySize = 1;
++    bd.Width = (UINT64)w * 4 * h; bd.Height = 1; bd.DepthOrArraySize = 1;
+     bd.MipLevels = 1; bd.SampleDesc.Count = 1; bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+-    if (s_tj_ovl_tex && FAILED(s_d3d.device->lpVtbl->CreateCommittedResource(
++    if (*tex && FAILED(s_d3d.device->lpVtbl->CreateCommittedResource(
+             s_d3d.device, &hu, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_GENERIC_READ, NULL,
+-            &IID_ID3D12Resource, (void**)&s_tj_ovl_upload)))
+-        s_tj_ovl_upload = NULL;
+-    if (s_tj_ovl_upload) {
++            &IID_ID3D12Resource, (void**)upload)))
++        *upload = NULL;
++    if (*upload) {
+         D3D12_DESCRIPTOR_HEAP_DESC hd = {0};
+         hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+         hd.NumDescriptors = 1;
+         hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+         if (FAILED(s_d3d.device->lpVtbl->CreateDescriptorHeap(
+-                s_d3d.device, &hd, &IID_ID3D12DescriptorHeap, (void**)&s_tj_ovl_heap)))
+-            s_tj_ovl_heap = NULL;
++                s_d3d.device, &hd, &IID_ID3D12DescriptorHeap, (void**)heap)))
++            *heap = NULL;
+     }
+-    if (!s_tj_ovl_heap) {
+-        if (s_tj_ovl_upload) { s_tj_ovl_upload->lpVtbl->Release(s_tj_ovl_upload); s_tj_ovl_upload = NULL; }
+-        if (s_tj_ovl_tex) { s_tj_ovl_tex->lpVtbl->Release(s_tj_ovl_tex); s_tj_ovl_tex = NULL; }
+-        if (s_tj_ovl_pso) { s_tj_ovl_pso->lpVtbl->Release(s_tj_ovl_pso); s_tj_ovl_pso = NULL; }
+-        fprintf(stderr, "[tj-overlay] controls screen UNAVAILABLE (D3D12 setup failed)\n");
++    if (!*heap) {
++        if (*upload) { (*upload)->lpVtbl->Release(*upload); *upload = NULL; }
++        if (*tex) { (*tex)->lpVtbl->Release(*tex); *tex = NULL; }
+         return 0;
+     }
+     D3D12_SHADER_RESOURCE_VIEW_DESC sv = {0};
+@@ -21752,8 +21739,107 @@ static int d3d12_overlay_ensure(void)
+     sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+     sv.Texture2D.MipLevels = 1;
+     D3D12_CPU_DESCRIPTOR_HANDLE cpu;
+-    s_tj_ovl_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_tj_ovl_heap, &cpu);
+-    s_d3d.device->lpVtbl->CreateShaderResourceView(s_d3d.device, s_tj_ovl_tex, &sv, cpu);
++    (*heap)->lpVtbl->GetCPUDescriptorHandleForHeapStart(*heap, &cpu);
++    s_d3d.device->lpVtbl->CreateShaderResourceView(s_d3d.device, *tex, &sv, cpu);
++    return 1;
++}
++
++/* Copies the upload buffer's image into the texture and leaves it shader-readable. */
++static void d3d12_overlay_upload(ID3D12Resource* tex, ID3D12Resource* upload, u32 w, u32 h,
++                                 int* readable)
++{
++    D3D12_RESOURCE_BARRIER b = {0};
++    b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
++    b.Transition.pResource = tex;
++    b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
++    if (*readable) {
++        b.Transition.StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
++        b.Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_DEST;
++        d3d12_owned_barriers(1, &b);
++    }
++    D3D12_TEXTURE_COPY_LOCATION dst = {0}, src = {0};
++    dst.pResource = tex;
++    dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
++    src.pResource = upload;
++    src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
++    src.PlacedFootprint.Footprint.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
++    src.PlacedFootprint.Footprint.Width = w;
++    src.PlacedFootprint.Footprint.Height = h;
++    src.PlacedFootprint.Footprint.Depth = 1;
++    src.PlacedFootprint.Footprint.RowPitch = w * 4;
++    d3d12_owned_copy_texture(&dst, 0, 0, 0, &src, NULL);
++    b.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
++    b.Transition.StateAfter  = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
++    d3d12_owned_barriers(1, &b);
++    *readable = 1;
++}
++
++/* Back buffer fi as the render target over the whole output, with the root signature
++ * and the overlay's texture heap bound. Returns the output size. */
++static void d3d12_overlay_target(u32 fi, D3D12_RESOURCE_BARRIER* barrier,
++                                 D3D12_RESOURCE_STATES* state, ID3D12DescriptorHeap* heap,
++                                 u32* out_w, u32* out_h)
++{
++    if (*state != D3D12_RESOURCE_STATE_RENDER_TARGET) {
++        barrier->Transition.StateBefore = *state;
++        barrier->Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
++        d3d12_owned_barriers(1, barrier);
++        *state = D3D12_RESOURCE_STATE_RENDER_TARGET;
++    }
++    D3D12_CPU_DESCRIPTOR_HANDLE rtv;
++    s_d3d.rtv_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_d3d.rtv_heap, &rtv);
++    rtv.ptr += fi * s_d3d.rtv_descriptor_size;
++    ID3D12GraphicsCommandList* cl = s_d3d.cmd_list;
++    cl->lpVtbl->OMSetRenderTargets(cl, 1, &rtv, FALSE, NULL);
++    rs_backbuffer_size(out_w, out_h);
++    D3D12_VIEWPORT vp = {0, 0, (float)*out_w, (float)*out_h, 0.0f, 1.0f};
++    D3D12_RECT sc = {0, 0, (LONG)*out_w, (LONG)*out_h};
++    cl->lpVtbl->RSSetViewports(cl, 1, &vp);
++    cl->lpVtbl->RSSetScissorRects(cl, 1, &sc);
++    d3d12_owned_root(s_d3d.root_signature);
++    ID3D12DescriptorHeap* heaps[] = {heap};
++    cl->lpVtbl->SetDescriptorHeaps(cl, 1, heaps);
++    D3D12_GPU_DESCRIPTOR_HANDLE gpu;
++    heap->lpVtbl->GetGPUDescriptorHandleForHeapStart(heap, &gpu);
++    cl->lpVtbl->SetGraphicsRootDescriptorTable(cl, 1, gpu);
++}
++
++static int d3d12_overlay_ensure(void)
++{
++    if (s_tj_ovl_pso) return 1;
++    if (s_tj_ovl_failed) return 0;
++    s_tj_ovl_failed = 1;   /* cleared once everything below exists */
++    static const char hlsl[] =
++        "cbuffer R : register(b0) { float4 rect; float4 r1; float4 r2; float4 r3; };\n"
++        "Texture2D tex : register(t0);\n"
++        "SamplerState smp : register(s0);\n"
++        "struct VO { float4 pos : SV_POSITION; float2 uv : TEXCOORD; };\n"
++        "VO vs(uint id : SV_VertexID) { VO o; float2 k = float2(id & 1, id >> 1);\n"
++        "  o.pos = float4(lerp(rect.x, rect.z, k.x), lerp(rect.y, rect.w, k.y), 0, 1);\n"
++        "  o.uv = k; return o; }\n"
++        "float4 ps(VO i) : SV_TARGET { return tex.SampleLevel(smp, i.uv, 0); }\n";
++    /* TJ_RENDER_SCALE draws the screen at an integer scale; nearest texels
++     * keep the text crisp. Same VS; only the opted-in path uses it. */
++    static const char hlsl_integer[] =
++        "cbuffer R : register(b0) { float4 rect; float4 r1; float4 r2; float4 r3; };\n"
++        "Texture2D tex : register(t0);\n"
++        "struct VO { float4 pos : SV_POSITION; float2 uv : TEXCOORD; };\n"
++        "VO vs(uint id : SV_VertexID) { VO o; float2 k = float2(id & 1, id >> 1);\n"
++        "  o.pos = float4(lerp(rect.x, rect.z, k.x), lerp(rect.y, rect.w, k.y), 0, 1);\n"
++        "  o.uv = k; return o; }\n"
++        "float4 ps(VO i) : SV_TARGET {\n"
++        "  return tex.Load(int3(min(int2(i.uv * float2(1024.0, 640.0)), int2(1023, 639)), 0)); }\n";
++    _Static_assert(TJ_OVL_W == 1024 && TJ_OVL_H == 640,
++                   "overlay integer-scale shader hard-codes the overlay size");
++    const char* source = s_d3d.scale > 1 ? hlsl_integer : hlsl;
++    const size_t source_len = s_d3d.scale > 1 ? sizeof(hlsl_integer) - 1 : sizeof(hlsl) - 1;
++    s_tj_ovl_pso = d3d12_overlay_pso(source, source_len);
++    if (!s_tj_ovl_pso || !d3d12_overlay_surface(TJ_OVL_W, TJ_OVL_H, &s_tj_ovl_tex,
++                                                &s_tj_ovl_upload, &s_tj_ovl_heap)) {
++        if (s_tj_ovl_pso) { s_tj_ovl_pso->lpVtbl->Release(s_tj_ovl_pso); s_tj_ovl_pso = NULL; }
++        fprintf(stderr, "[tj-overlay] controls screen UNAVAILABLE (D3D12 setup failed)\n");
++        return 0;
++    }
+     s_tj_ovl_readable = 0;   /* texture starts in COPY_DEST */
+     s_tj_ovl_failed = 0;
+     fprintf(stderr, "[tj-overlay] controls screen ready\n");
+@@ -21776,59 +21862,15 @@ static void d3d12_overlay_draw(u32 fi, D3D12_RESOURCE_BARRIER* barrier,
+     if (SUCCEEDED(s_tj_ovl_upload->lpVtbl->Map(s_tj_ovl_upload, 0, &nr, &mapped)) && mapped) {
+         const int changed = cellPad_overlay_render(mapped, TJ_OVL_W * 4, TJ_OVL_W, TJ_OVL_H);
+         s_tj_ovl_upload->lpVtbl->Unmap(s_tj_ovl_upload, 0, NULL);
+-        if (changed) {
+-            D3D12_RESOURCE_BARRIER b = {0};
+-            b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+-            b.Transition.pResource = s_tj_ovl_tex;
+-            b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+-            if (s_tj_ovl_readable) {
+-                b.Transition.StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+-                b.Transition.StateAfter  = D3D12_RESOURCE_STATE_COPY_DEST;
+-                d3d12_owned_barriers(1, &b);
+-            }
+-            D3D12_TEXTURE_COPY_LOCATION dst = {0}, src = {0};
+-            dst.pResource = s_tj_ovl_tex;
+-            dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+-            src.pResource = s_tj_ovl_upload;
+-            src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+-            src.PlacedFootprint.Footprint.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+-            src.PlacedFootprint.Footprint.Width = TJ_OVL_W;
+-            src.PlacedFootprint.Footprint.Height = TJ_OVL_H;
+-            src.PlacedFootprint.Footprint.Depth = 1;
+-            src.PlacedFootprint.Footprint.RowPitch = TJ_OVL_W * 4;
+-            d3d12_owned_copy_texture(&dst, 0, 0, 0, &src, NULL);
+-            b.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+-            b.Transition.StateAfter  = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+-            d3d12_owned_barriers(1, &b);
+-            s_tj_ovl_readable = 1;
+-        }
++        if (changed)
++            d3d12_overlay_upload(s_tj_ovl_tex, s_tj_ovl_upload, TJ_OVL_W, TJ_OVL_H, &s_tj_ovl_readable);
+     }
+     if (!s_tj_ovl_readable) return;   /* nothing uploaded yet */
+ 
+-    if (*state != D3D12_RESOURCE_STATE_RENDER_TARGET) {
+-        barrier->Transition.StateBefore = *state;
+-        barrier->Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
+-        d3d12_owned_barriers(1, barrier);
+-        *state = D3D12_RESOURCE_STATE_RENDER_TARGET;
+-    }
+-    D3D12_CPU_DESCRIPTOR_HANDLE rtv;
+-    s_d3d.rtv_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_d3d.rtv_heap, &rtv);
+-    rtv.ptr += fi * s_d3d.rtv_descriptor_size;
+-    ID3D12GraphicsCommandList* cl = s_d3d.cmd_list;
+-    cl->lpVtbl->OMSetRenderTargets(cl, 1, &rtv, FALSE, NULL);
+     u32 out_w, out_h;
+-    rs_backbuffer_size(&out_w, &out_h);
+-    D3D12_VIEWPORT vp = {0, 0, (float)out_w, (float)out_h, 0.0f, 1.0f};
+-    D3D12_RECT sc = {0, 0, (LONG)out_w, (LONG)out_h};
+-    cl->lpVtbl->RSSetViewports(cl, 1, &vp);
+-    cl->lpVtbl->RSSetScissorRects(cl, 1, &sc);
+-    d3d12_owned_root(s_d3d.root_signature);
++    d3d12_overlay_target(fi, barrier, state, s_tj_ovl_heap, &out_w, &out_h);
++    ID3D12GraphicsCommandList* cl = s_d3d.cmd_list;
+     d3d12_owned_pso(s_tj_ovl_pso);
+-    ID3D12DescriptorHeap* heaps[] = {s_tj_ovl_heap};
+-    cl->lpVtbl->SetDescriptorHeaps(cl, 1, heaps);
+-    D3D12_GPU_DESCRIPTOR_HANDLE gpu;
+-    s_tj_ovl_heap->lpVtbl->GetGPUDescriptorHandleForHeapStart(s_tj_ovl_heap, &gpu);
+-    cl->lpVtbl->SetGraphicsRootDescriptorTable(cl, 1, gpu);
+     /* Centered, at most 1:1 pixels, at most 96% of the back buffer. */
+     float scale = 1.0f;
+     if (s_d3d.scale > 1) {
+@@ -21847,6 +21889,162 @@ static void d3d12_overlay_draw(u32 fi, D3D12_RESOURCE_BARRIER* barrier,
+     cl->lpVtbl->DrawInstanced(cl, 4, 1, 0, 0);
+ }
+ 
++/* ---------------------------------------------------------------------------
++ * FPS counter: frames presented per second, in a small box in the top-left
++ * corner over the final image (the Controls screen's path, drawn before it).
++ * On with TJ_SHOW_FPS=1 or from the Options page (F2), which saves the choice
++ * to TJ_OPTIONS_FILE ([game] show_fps; the launcher passes its launcher.ini).
++ * -----------------------------------------------------------------------*/
++#define TJ_FPS_W 128   /* 512-byte upload rows: copies need a multiple of 256 */
++#define TJ_FPS_H 40
++static ID3D12PipelineState*  s_tj_fps_pso;
++static ID3D12Resource*       s_tj_fps_tex;
++static ID3D12Resource*       s_tj_fps_upload;
++static ID3D12DescriptorHeap* s_tj_fps_heap;
++static int s_tj_fps_failed, s_tj_fps_readable, s_tj_fps_shown = -1;
++static volatile LONG s_tj_fps_on;
++static LONGLONG s_tj_fps_t0;
++static u32 s_tj_fps_frames, s_tj_fps_value;
++
++static const char* const s_tj_fps_values[] = {"Off", "On"};
++static int tj_fps_get(void) { return s_tj_fps_on != 0; }
++static int tj_fps_set(int on)
++{
++    InterlockedExchange(&s_tj_fps_on, on ? 1 : 0);
++    const char* file = getenv("TJ_OPTIONS_FILE");
++    return file && *file && WritePrivateProfileStringA("game", "show_fps", on ? "1" : "0", file);
++}
++
++/* Before the window opens: the starting value and the Options page entry. */
++static void d3d12_fps_option_register(void)
++{
++    static int registered;
++    if (registered) return;
++    registered = 1;
++    const char* v = getenv("TJ_SHOW_FPS");
++    s_tj_fps_on = v && v[0] == '1' && !v[1];
++    cellPad_overlay_register_option("FPS counter", "Frames per second in the top-left corner.",
++                                    s_tj_fps_values, 2, tj_fps_get, tj_fps_set);
++}
++
++static int d3d12_fps_ensure(void)
++{
++    if (s_tj_fps_pso) return 1;
++    if (s_tj_fps_failed) return 0;
++    s_tj_fps_failed = 1;
++    /* Whole texels at any output size. The root constants are visible to the
++     * vertex stage only, so the pixel stage asks the texture for its size. */
++    static const char hlsl[] =
++        "cbuffer R : register(b0) { float4 rect; float4 r1; float4 r2; float4 r3; };\n"
++        "Texture2D tex : register(t0);\n"
++        "struct VO { float4 pos : SV_POSITION; float2 uv : TEXCOORD; };\n"
++        "VO vs(uint id : SV_VertexID) { VO o; float2 k = float2(id & 1, id >> 1);\n"
++        "  o.pos = float4(lerp(rect.x, rect.z, k.x), lerp(rect.y, rect.w, k.y), 0, 1);\n"
++        "  o.uv = k; return o; }\n"
++        "float4 ps(VO i) : SV_TARGET { uint w, h; tex.GetDimensions(w, h);\n"
++        "  return tex.Load(int3(min(int2(i.uv * float2(w, h)), int2(w, h) - 1), 0)); }\n";
++    s_tj_fps_pso = d3d12_overlay_pso(hlsl, sizeof(hlsl) - 1);
++    if (!s_tj_fps_pso || !d3d12_overlay_surface(TJ_FPS_W, TJ_FPS_H, &s_tj_fps_tex,
++                                                &s_tj_fps_upload, &s_tj_fps_heap)) {
++        if (s_tj_fps_pso) { s_tj_fps_pso->lpVtbl->Release(s_tj_fps_pso); s_tj_fps_pso = NULL; }
++        fprintf(stderr, "[tj-fps] counter UNAVAILABLE (D3D12 setup failed)\n");
++        return 0;
++    }
++    s_tj_fps_readable = 0;
++    s_tj_fps_failed = 0;
++    return 1;
++}
++
++/* "60 FPS": GDI draws white text on black, whose brightness is the text's
++ * coverage; that blends green text over a dark, mostly opaque box. */
++static void tj_fps_image(u8* bgra, u32 fps)
++{
++    BITMAPINFO bi;
++    memset(&bi, 0, sizeof bi);
++    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
++    bi.bmiHeader.biWidth = TJ_FPS_W;
++    bi.bmiHeader.biHeight = -TJ_FPS_H;   /* top-down, like the texture */
++    bi.bmiHeader.biPlanes = 1;
++    bi.bmiHeader.biBitCount = 32;
++    bi.bmiHeader.biCompression = BI_RGB;
++    void* bits = NULL;
++    HDC dc = CreateCompatibleDC(NULL);
++    HBITMAP bmp = dc ? CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0) : NULL;
++    if (bmp && bits) {
++        HGDIOBJ old_bmp = SelectObject(dc, bmp);
++        HFONT font = CreateFontA(-24, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
++                                 CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, "Segoe UI");
++        HGDIOBJ old_font = SelectObject(dc, font);
++        SetBkMode(dc, TRANSPARENT);
++        SetTextColor(dc, RGB(255, 255, 255));
++        char text[16];
++        snprintf(text, sizeof text, "%u FPS", fps);
++        RECT r = {0, 0, TJ_FPS_W, TJ_FPS_H};
++        DrawTextA(dc, text, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
++        GdiFlush();
++        const u8* src = (const u8*)bits;
++        for (u32 i = 0; i < TJ_FPS_W * TJ_FPS_H; i++) {
++            const u32 a = src[i * 4 + 1];   /* coverage, 0..255 */
++            bgra[i * 4 + 0] = (u8)((0x19u * (255u - a) + 0x3Cu * a) / 255u);
++            bgra[i * 4 + 1] = (u8)((0x16u * (255u - a) + 0xB8u * a) / 255u);
++            bgra[i * 4 + 2] = (u8)((0x14u * (255u - a) + 0x86u * a) / 255u);
++            bgra[i * 4 + 3] = (u8)(180u + 75u * a / 255u);
++        }
++        SelectObject(dc, old_font);
++        DeleteObject(font);
++        SelectObject(dc, old_bmp);
++    }
++    if (bmp) DeleteObject(bmp);
++    if (dc) DeleteDC(dc);
++}
++
++/* Every present: counts the frame (the value covers the last half second). */
++static void d3d12_fps_count(void)
++{
++    LARGE_INTEGER now, freq;
++    QueryPerformanceCounter(&now);
++    QueryPerformanceFrequency(&freq);
++    if (!s_tj_fps_t0) s_tj_fps_t0 = now.QuadPart;
++    s_tj_fps_frames++;
++    const double dt = (double)(now.QuadPart - s_tj_fps_t0) / (double)freq.QuadPart;
++    if (dt >= 0.5) {
++        s_tj_fps_value = (u32)(s_tj_fps_frames / dt + 0.5);
++        s_tj_fps_frames = 0;
++        s_tj_fps_t0 = now.QuadPart;
++    }
++}
++
++/* When the counter is on, draws it over the final image. */
++static void d3d12_fps_draw(u32 fi, D3D12_RESOURCE_BARRIER* barrier, D3D12_RESOURCE_STATES* state)
++{
++    if (!s_tj_fps_on || !d3d12_fps_ensure()) return;
++    if (s_tj_fps_shown != (int)s_tj_fps_value) {
++        void* mapped = NULL;
++        D3D12_RANGE nr = {0, 0};
++        if (SUCCEEDED(s_tj_fps_upload->lpVtbl->Map(s_tj_fps_upload, 0, &nr, &mapped)) && mapped) {
++            tj_fps_image((u8*)mapped, s_tj_fps_value);
++            s_tj_fps_upload->lpVtbl->Unmap(s_tj_fps_upload, 0, NULL);
++            d3d12_overlay_upload(s_tj_fps_tex, s_tj_fps_upload, TJ_FPS_W, TJ_FPS_H, &s_tj_fps_readable);
++            s_tj_fps_shown = (int)s_tj_fps_value;
++        }
++    }
++    if (!s_tj_fps_readable) return;
++    u32 out_w, out_h;
++    d3d12_overlay_target(fi, barrier, state, s_tj_fps_heap, &out_w, &out_h);
++    ID3D12GraphicsCommandList* cl = s_d3d.cmd_list;
++    d3d12_owned_pso(s_tj_fps_pso);
++    /* Whole pixels: 1x up to 1080p, 2x at 1440p, 3x at 2160p. */
++    const u32 k = out_h >= 1440 ? out_h / 720 : 1;
++    const float m = 16.0f * (float)k;
++    const float x0 = -1.0f + 2.0f * m / (float)out_w, y0 = 1.0f - 2.0f * m / (float)out_h;
++    const float rect[16] = {x0, y0,
++                            x0 + 2.0f * (float)(TJ_FPS_W * k) / (float)out_w,
++                            y0 - 2.0f * (float)(TJ_FPS_H * k) / (float)out_h};
++    cl->lpVtbl->SetGraphicsRoot32BitConstants(cl, 0, 16, rect, 0);
++    cl->lpVtbl->IASetPrimitiveTopology(cl, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
++    cl->lpVtbl->DrawInstanced(cl, 4, 1, 0, 0);
++}
++
+ static void render_frame(u32 selected_buffer_id, u32 selected_display_raw,
+                          int selected_display_valid, int fifo_prefix)
+ {
+@@ -24568,9 +24766,12 @@ static void render_frame(u32 selected_buffer_id, u32 selected_display_raw,
+             static int aa_logged;
+             if (!aa_logged) { aa_logged = 1; fprintf(stderr, "[tj-host-aa] first FXAA present pass recorded\n"); }
+         }
+-        /* In-game Controls screen (F1) over the final image. */
+-        if (!s_d3d.prefix_owner_active)
++        /* FPS counter, then the in-game Controls screen (F1) over the final image. */
++        d3d12_fps_count();
++        if (!s_d3d.prefix_owner_active) {
++            d3d12_fps_draw(fi, &barrier, &before_present);
+             d3d12_overlay_draw(fi, &barrier, &before_present);
++        }
+         /* Transition render target to PRESENT state */
+         barrier.Transition.StateBefore = before_present;
+         barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT;
+@@ -28793,6 +28994,7 @@ int rsx_d3d12_backend_init(u32 width, u32 height, const char* title)
+     /* TJ_RENDER_SCALE: fixed before the window, swap chain, FP decompiles and
+      * shader prefetch. width/height stay the guest size for every RSX path. */
+     s_d3d.scale = d3d12_render_scale_parse();
++    d3d12_fps_option_register();   /* before the window: the Options page lists it */
+     if (s_d3d.scale > 1 &&
+         (!width || !height ||
+          (u64)width * s_d3d.scale > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION ||

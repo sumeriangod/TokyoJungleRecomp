@@ -77,6 +77,7 @@ its decrypted contents (the original is kept as `tj.edat.original`).
 | **Resolution** | 1280×720 (the PS3's, lighter) · 2560×1440 (2K, sharper; on a 1080p screen it acts as supersampling) · 3840×2160 (4K, full screen; listed only on a monitor with at least 3840×2160 pixels) |
 | **Display** | Window · Full screen (any monitor) |
 | **Language** | The languages your copy has: English, French, Spanish, Portuguese (North America); English, French, German, Italian, Spanish, Dutch, Portuguese, Russian, Finnish, Swedish, Danish, Norwegian, Polish (Europe). Starts on your Windows language when the game has it. |
+| **Show the FPS counter** | Frames per second in the top-left corner. In the game, **F2** (Options) turns it on and off too; both places keep the same choice. |
 | **Start the game directly next time** | Skips the window. Hold **Shift** while opening it to see the window again. |
 | **Saves** · **Logs** | Open the saves folder (`engine\savedata`) and the logs of the last session (`logs\`). |
 
@@ -188,6 +189,9 @@ newer ps3recomp tools and steps than the README listed. This fork scripts all of
   read by `cellSysutilGetSystemParamInt`; `patches/ps3recomp/tj-region.patch`).
 - 4K: `patches/ps3recomp/tj-render-4k.patch` lets the renderer use 3x (3840×2160) when it plays full
   screen on a monitor with at least that many pixels, where no downscale is needed.
+- FPS counter: `patches/ps3recomp/tj-fps-osd.patch` draws it through the Controls screen's
+  overlay path and adds it to the in-game Options page (F2), which saves it to the launcher's
+  `launcher.ini` (`TJ_SHOW_FPS`, `TJ_OPTIONS_FILE`).
 
 </details>
 
@@ -205,6 +209,7 @@ git apply ../tokyojungle/patches/ps3recomp/ps3recomp-tokyojungle-2026-10-17.patc
 git apply ../tokyojungle/patches/ps3recomp/tj-build-fixes.patch
 git apply ../tokyojungle/patches/ps3recomp/tj-region.patch
 git apply ../tokyojungle/patches/ps3recomp/tj-render-4k.patch
+git apply ../tokyojungle/patches/ps3recomp/tj-fps-osd.patch
 cd ../tokyojungle
 pip install -r requirements.txt
 cp /path/to/EBOOT.ELF /path/to/PARAM.SFO input/
