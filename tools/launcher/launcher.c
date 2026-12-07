@@ -31,8 +31,10 @@
  *                     "progress 0.4 Text" lines through on stdout
  */
 #define WIN32_LEAN_AND_MEAN
+#ifndef UNICODE            /* zig's -municode defines them already */
 #define UNICODE
 #define _UNICODE
+#endif
 #define COBJMACROS
 #include <windows.h>
 #include <commctrl.h>
@@ -122,13 +124,23 @@ static const char g_commit[] = TJ_STR(TJ_COMMIT);
 static const char g_commit[] = "";
 #endif
 
-/* The bootstrap (it used to be BUILD.bat): Git, this launcher's version of the project in
- * .build\tokyojungle, then the build script in it. Written to .build\setup.ps1 and run. */
+/* The bootstrap (it used to be BUILD.bat). From the release zip: source\tokyojungle's build
+ * script with the zip's tools\ (-Bundled). Otherwise: Git, this launcher's version of the
+ * project in .build\tokyojungle, then its build script. Written to .build\setup.ps1 and run. */
 static const char k_setup_ps1[] =
     "param([string]$Root, [string]$Game = '', [string]$Commit = '', [switch]$Rebuild)\r\n"
     "$ErrorActionPreference = 'Continue'\r\n"
     "$src = Join-Path $Root '.build\\tokyojungle'\r\n"
     "$log = Join-Path $Root 'build.log'\r\n"
+    "# The release zip brings the project and the tools (source\\, tools\\): no Git, no downloads.\r\n"
+    "$bundled = Join-Path $Root 'source\\tokyojungle\\scripts\\tj_build_all.ps1'\r\n"
+    "if (Test-Path -LiteralPath $bundled) {\r\n"
+    "    $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $bundled, '-Root', $Root, '-Progress', '-Bundled')\r\n"
+    "    if ($Game) { $a += @('-Game', $Game) }\r\n"
+    "    if ($Rebuild) { $a += '-Rebuild' }\r\n"
+    "    & powershell.exe @a\r\n"
+    "    exit $LASTEXITCODE\r\n"
+    "}\r\n"
     "$repo = if ($env:TJ_REPO) { $env:TJ_REPO } else { 'https://github.com/sumeriangod/tokyojungle.git' }\r\n"
     "function Stop-Setup($t) {\r\n"
     "    Write-Host \"progress 0 ERROR: $t\"\r\n"
@@ -510,8 +522,8 @@ static void paint_setup(HDC mem, int m, int w) {
         swprintf(status, 700, L"This version of Tokyo Jungle Recompiled needs the game built again. "
                  L"Your saves and settings stay.");
     } else {
-        swprintf(status, 700, L"The first build takes 30\x2013" L"60 minutes and installs the tools it "
-                 L"needs; Windows may ask for permission.");
+        swprintf(status, 700, L"The first build takes 30\x2013" L"60 minutes. You can use the PC "
+                 L"meanwhile; keep this window open.");
     }
     text_at(mem, g_f_hint, color, m, g_y_build + S(LABEL_H + PROGRESS_H + 8), w, S(BUILD_HINT_H),
             status, DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS);

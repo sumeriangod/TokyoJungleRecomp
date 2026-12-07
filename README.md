@@ -51,11 +51,11 @@ straight away in full screen, with the choices last saved in that window.
 <details>
 <summary><b>What the build does</b></summary>
 
-1. Installs anything missing with `winget`: Git, Python (any 3.10 or newer is used), CMake, Ninja, LLVM,
-   Visual Studio 2022 Build Tools (C++) and FFmpeg. The Visual Studio installer may ask for
-   administrator permission.
-2. Downloads this project at the version that matches your `TokyoJungle.exe`, then ps3recomp at the
-   commit this port was made for, and applies the port's patches.
+1. Uses the tools that come in the zip (`tools\`): the [zig](https://ziglang.org) C/C++ compiler,
+   Python, CMake and Ninja. Nothing is installed and no administrator permission is needed; only
+   FFmpeg (for the movies) is installed with `winget` if your PC doesn't have it.
+2. Takes this project and ps3recomp (at the commit this port was made for, with the port's
+   patches) from the zip's `source\`.
 3. Decrypts `EBOOT.BIN` and `tj.edat` with **your** `.rap` through RPCS3. An existing RPCS3 install
    is used if found; otherwise the portable build is downloaded from the
    [official RPCS3 releases](https://github.com/RPCS3/rpcs3-binaries-win) and checked by SHA-256.
@@ -64,7 +64,8 @@ straight away in full screen, with the choices last saved in that window.
 4. Recompiles the PS3 code (PPU) and the 18 SPU programs to C, then compiles everything.
 5. Leaves `TokyoJungle.exe` (launcher) and `engine\` (the game) in your folder.
 
-The `.build` folder it creates is only needed to rebuild; you can delete it.
+The `.build` folder and `source\tokyojungle\generated`, `source\tokyojungle\build-zig` are only
+needed to rebuild; you can delete them.
 Your extracted game folder is left as it was, except `USRDIR\data\tj.edat`, which is replaced by
 its decrypted contents (the original is kept as `tj.edat.original`).
 
@@ -214,6 +215,7 @@ git apply ../tokyojungle/patches/ps3recomp/tj-region.patch
 git apply ../tokyojungle/patches/ps3recomp/tj-render-4k.patch
 git apply ../tokyojungle/patches/ps3recomp/tj-fps-osd.patch
 git apply ../tokyojungle/patches/ps3recomp/tj-savedata-atomic.patch
+git apply ../tokyojungle/patches/ps3recomp/tj-zig.patch
 cd ../tokyojungle
 pip install -r requirements.txt
 cp /path/to/EBOOT.ELF /path/to/PARAM.SFO input/

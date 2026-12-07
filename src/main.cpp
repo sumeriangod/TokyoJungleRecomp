@@ -3449,8 +3449,9 @@ int main(int argc, char* argv[])
             printf("[TJ] argv[0] = \"%s\"\n", argv0);
         }
 
-#ifdef _WIN32
-        // Structured exception handling for crash debugging
+#if defined(_WIN32) && defined(_MSC_VER)
+        // Structured exception handling for crash debugging (MSVC/clang-cl only; with
+        // zig/mingw the vectored logger and the crash report still catch crashes)
         __try {
             bool guest_exited = tj_run_main_guest_entry(entry_func);
             printf(guest_exited ? "\n[TJ] Guest main thread exited. r3=0x%llX\n"

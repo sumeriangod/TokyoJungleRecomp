@@ -24,12 +24,17 @@ param(
     [string]$Rpcs3 = '',        # existing rpcs3.exe; empty = auto-detect or download
     [switch]$Rebuild,           # regenerate and recompile even if the game is built
     [Alias('Game')][string]$GameFolder = '',  # the extracted game folder; empty = found in -Root
-    [switch]$Progress           # print progress lines for RecompLauncher
+    [switch]$Progress,          # print progress lines for RecompLauncher
+    [switch]$Bundled            # the release zip's tools\ (zig, Python, CMake, Ninja) and
+                                # source\ (this project, patched ps3recomp): no winget, no Git,
+                                # no Visual Studio
 )
 $ErrorActionPreference = 'Continue'
 $Root = (Resolve-Path -LiteralPath $Root).ProviderPath
 $Repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).ProviderPath
 $Work = Join-Path $Root '.build'
+$Tools = Join-Path $Root 'tools'
+$BuildDir = if ($Bundled) { 'build-zig' } else { 'build-clang' }
 $Log = Join-Path $Root 'build.log'
 $PinnedRecomp = 'd7fff845aca42b5083791801a01d150f5f0ec18c'
 # Per release: the title id in PARAM.SFO, the license, the SHA-256 of the decrypted v1.00 EBOOT.
@@ -130,6 +135,37 @@ if (-not $rap) { Fail-Input "the license is missing: put $($release.Rap) in $Roo
 Write-Host "    game: $($game.Name) ($($release.Id))   license: $($rap.Name)"
 
 # --- 1. Tools ---------------------------------------------------------------------
+if ($Bundled) {
+Say 'Checking the tools that came with the game (zig, Python, CMake, Ninja)' 0.03
+$py = Join-Path $Tools 'python\python.exe'      # its Lib\site-packages has requirements.txt
+$cmake = Join-Path $Tools 'cmake\bin\cmake.exe'
+$ninja = Join-Path $Tools 'ninja.exe'
+$zig = Join-Path $Tools 'zig\zig.exe'
+foreach ($t in @($py, $cmake, $ninja, $zig)) {
+    if (-not (Test-Path -LiteralPath $t)) { Fail "$t is missing: unzip the release again" }
+}
+$env:PYTHONNOUSERSITE = '1'   # the bundled packages, not the player's own
+# CMake wants one program per tool: small wrappers that find zig from where they are, so
+# any characters in the folder's path are fine.
+$ZigBin = Join-Path $Work 'zig-bin'
+New-Item -ItemType Directory -Force -Path $ZigBin | Out-Null
+foreach ($w in @(@('zig-cc', 'cc -target x86_64-windows-gnu'), @('zig-c++', 'c++ -target x86_64-windows-gnu'),
+                 @('zig-ar', 'ar'), @('zig-ranlib', 'ranlib'))) {
+    "@`"%~dp0..\..\tools\zig\zig.exe`" $($w[1]) %*" | Set-Content -LiteralPath (Join-Path $ZigBin "$($w[0]).cmd") -Encoding ASCII
+}
+$env:ZIG_GLOBAL_CACHE_DIR = Join-Path $Work 'zig-cache'
+$env:ZIG_LOCAL_CACHE_DIR = $env:ZIG_GLOBAL_CACHE_DIR
+$env:PATH = "$(Split-Path $ninja);$(Split-Path $cmake);$ZigBin;$env:PATH"
+# FFmpeg plays the movies: the zip's when it has one, else the one installed, else winget.
+$ffmpeg = Join-Path $Tools 'ffmpeg.exe'
+if (-not (Test-Path -LiteralPath $ffmpeg)) {
+    Refresh-Path
+    $ffmpeg = (Get-Command ffmpeg.exe -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+    if (-not $ffmpeg) { $ffmpeg = Find-WingetExe 'Gyan.FFmpeg*' 'ffmpeg.exe' }
+    if (-not $ffmpeg) { Winget-Install 'Gyan.FFmpeg' @(); $ffmpeg = Find-WingetExe 'Gyan.FFmpeg*' 'ffmpeg.exe' }
+    if (-not $ffmpeg) { Fail 'missing tool: FFmpeg' }
+}
+} else {
 Say 'Checking tools (Python, CMake, Ninja, LLVM, Visual Studio Build Tools, FFmpeg)' 0.03
 Refresh-Path
 # The first of $paths that exists, else the first $exe on PATH.
@@ -199,6 +235,7 @@ cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
     if ($_ -match '^(.*?)=(.*)$') { Set-Item "env:$($matches[1])" $matches[2] }
 }
 Run 'pip install' { & $py -m pip install -q --disable-pip-version-check -r (Join-Path $Repo 'requirements.txt') }
+}
 
 # --- 2. ps3recomp + patches --------------------------------------------------------
 # Stamps record what a build came from, so building again after
@@ -211,13 +248,15 @@ function Read-Stamp($path) {
     return $text.Trim()
 }
 $Patches = @('ps3recomp-tokyojungle-2026-10-17.patch', 'tj-build-fixes.patch', 'tj-region.patch',
-             'tj-render-4k.patch', 'tj-fps-osd.patch', 'tj-savedata-atomic.patch')
+             'tj-render-4k.patch', 'tj-fps-osd.patch', 'tj-savedata-atomic.patch', 'tj-zig.patch')
 $PatchStamp = ($Patches | ForEach-Object {
     (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $Repo "patches\ps3recomp\$_")).Hash
 }) -join ' '
 $Recomp = Join-Path (Split-Path $Repo) 'ps3recomp'
 $PatchedMark = Join-Path $Recomp '.tj-patched'
 if ((Read-Stamp $PatchedMark) -ne $PatchStamp) {
+    # The release zip ships ps3recomp already patched (scripts\make_release.ps1).
+    if ($Bundled) { Fail "$Recomp does not match the patches: unzip the release again" }
     if (Test-Path (Join-Path $Recomp '.git')) {
         Say 'Updating ps3recomp with the new patches' 0.1
         Run 'git checkout' { git -C $Recomp checkout -q -f $PinnedRecomp }
@@ -300,9 +339,11 @@ if ($needElf -or $needEdat) {
 Copy-Item -LiteralPath (Join-Path $game.FullName 'PARAM.SFO') (Join-Path $InDir 'PARAM.SFO') -Force
 
 # --- 4. Generate code and compile --------------------------------------------------------
-$Exe = Join-Path $Repo 'build-clang\tokyojungle.exe'
-$BuiltMark = Join-Path $Repo 'build-clang\.tj-built'
-$Head = [string](git -C $Repo rev-parse HEAD 2>$null)
+$Exe = Join-Path $Repo "$BuildDir\tokyojungle.exe"
+$BuiltMark = Join-Path $Repo "$BuildDir\.tj-built"
+# The commit this code is: Git's, or the COMMIT file the release zip's source\ carries.
+$Head = if (Test-Path (Join-Path $Repo '.git')) { [string](git -C $Repo rev-parse HEAD 2>$null) }
+        else { [string](Get-Content -LiteralPath (Join-Path $Repo 'COMMIT') -ErrorAction SilentlyContinue) }
 $BuildStamp = "$($Head.Trim()) $PatchStamp $region"
 $stale = (Read-Stamp $BuiltMark) -ne $BuildStamp
 Push-Location $Repo
@@ -321,10 +362,21 @@ if ($Rebuild -or $stale -or -not (Test-Path $Exe)) {
     Run 'tj_lift_spu.py' { & $py scripts\tj_lift_spu.py }
     Run 'fuse_spu_loops.py' { & $py -I scripts\fuse_spu_loops.py --apply }
     Say 'Compiling the game -- 20 to 60 minutes' 0.4
-    Run 'cmake configure' { cmake -B build-clang -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl "-DTJ_REGION=$region" }
+    $jobs = @()
+    if ($Bundled) {
+        Run 'cmake configure' { cmake -B $BuildDir -G Ninja -DCMAKE_BUILD_TYPE=Release `
+            "-DCMAKE_C_COMPILER=$ZigBin/zig-cc.cmd" "-DCMAKE_CXX_COMPILER=$ZigBin/zig-c++.cmd" `
+            "-DCMAKE_AR=$ZigBin/zig-ar.cmd" "-DCMAKE_RANLIB=$ZigBin/zig-ranlib.cmd" `
+            '-DCMAKE_C_FLAGS_RELEASE=-O2 -DNDEBUG' '-DCMAKE_CXX_FLAGS_RELEASE=-O2 -DNDEBUG' "-DTJ_REGION=$region" }
+        # The two big generated files take several GB each at -O2: about 3 GB of RAM per job.
+        $ramGB = [int]((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)
+        $jobs = @('-j', [Math]::Max(2, [Math]::Min([Environment]::ProcessorCount, [int]($ramGB / 3))))
+    } else {
+        Run 'cmake configure' { cmake -B build-clang -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl "-DTJ_REGION=$region" }
+    }
     if ($Progress) {
         # Ninja's "[n/total]" lines become progress from 0.4 to 0.95.
-        & cmake --build build-clang *>&1 | ForEach-Object {
+        & cmake --build $BuildDir @jobs *>&1 | ForEach-Object {
             $line = "$_"
             if ($line -match '^\[(\d+)/(\d+)\]') {
                 $p = [Math]::Round(0.4 + 0.55 * [int]$matches[1] / [int]$matches[2], 2)
@@ -334,7 +386,7 @@ if ($Rebuild -or $stale -or -not (Test-Path $Exe)) {
         } | Add-Content -LiteralPath $Log
         if ($LASTEXITCODE) { Fail "cmake build (exit code $LASTEXITCODE)" }
     } else {
-        Run 'cmake build' { cmake --build build-clang }
+        Run 'cmake build' { cmake --build $BuildDir @jobs }
     }
 }
 if (-not (Test-Path $Exe)) { Fail 'the compile did not produce tokyojungle.exe' }
@@ -343,8 +395,15 @@ Set-Content -LiteralPath $BuiltMark -Value $BuildStamp -Encoding ASCII
 Say 'Compiling the launcher' 0.96
 $launcherSrc = Join-Path $Repo 'tools\launcher\launcher.c'
 $launcherExe = Join-Path $Work 'TokyoJungle.exe'
-Run 'launcher icon' { llvm-rc /no-preprocess "/FO$Work\launcher.res" (Join-Path $Repo 'tools\launcher\launcher.rc') }
-Run 'launcher' { clang-cl /O2 /nologo /MT /utf-8 -D_CRT_SECURE_NO_WARNINGS "-DTJ_COMMIT=$($Head.Trim())" $launcherSrc "/Fe:$launcherExe" "/Fo:$Work\launcher.obj" /link "$Work\launcher.res" /SUBSYSTEM:WINDOWS user32.lib gdi32.lib comctl32.lib dwmapi.lib shell32.lib ole32.lib windowscodecs.lib uuid.lib }
+if ($Bundled) {
+    # zig compiles the .rc (the icon) itself; -municode for wWinMain, no console window.
+    Run 'launcher' { & $zig cc -target x86_64-windows-gnu -O2 -municode '-Wl,--subsystem,windows' `
+        "-DTJ_COMMIT=$($Head.Trim())" $launcherSrc (Join-Path $Repo 'tools\launcher\launcher.rc') `
+        -luser32 -lgdi32 -lcomctl32 -ldwmapi -lshell32 -lole32 -lwindowscodecs -luuid -o $launcherExe }
+} else {
+    Run 'launcher icon' { llvm-rc /no-preprocess "/FO$Work\launcher.res" (Join-Path $Repo 'tools\launcher\launcher.rc') }
+    Run 'launcher' { clang-cl /O2 /nologo /MT /utf-8 -D_CRT_SECURE_NO_WARNINGS "-DTJ_COMMIT=$($Head.Trim())" $launcherSrc "/Fe:$launcherExe" "/Fo:$Work\launcher.obj" /link "$Work\launcher.res" /SUBSYSTEM:WINDOWS user32.lib gdi32.lib comctl32.lib dwmapi.lib shell32.lib ole32.lib windowscodecs.lib uuid.lib }
+}
 Pop-Location
 
 # --- 5. Assemble ---------------------------------------------------------------------------

@@ -22,6 +22,19 @@ if(NOT EXISTS "${PS3RECOMP_DIR}/CMakeLists.txt")
     )
 endif()
 
+# zig / mingw-w64 (no Visual Studio).
+if(WIN32 AND NOT MSVC)
+    # The sources use MSVC's __declspec(thread), __declspec(align)...: without this clang on
+    # mingw turns them into GNU attributes it ignores, and per-thread variables become shared
+    # globals (every guest thread but the first then failed to register).
+    add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-fms-extensions>)
+    # Its import libraries name these two DLLs exactly.
+    add_library(xinput INTERFACE)
+    target_link_libraries(xinput INTERFACE xinput1_4)
+    add_library(d3dcompiler INTERFACE)
+    target_link_libraries(d3dcompiler INTERFACE d3dcompiler_47)
+endif()
+
 add_subdirectory(${PS3RECOMP_DIR} ps3recomp EXCLUDE_FROM_ALL)
 # The optional image17 DMA callback exists only inside this title runtime.
 # Standalone generated-SPU/test targets include spu_dma.h without this define.
@@ -40,13 +53,17 @@ target_compile_definitions(ps3recomp_runtime PRIVATE TJ_SAVEDATA_TRANSACTION)
 
 # Game release: US = NPUA80523 (North America), EU = NPEA00275 (Europe). The port's
 # hand-written guest addresses are the US ones; src/tj_region.h shifts them for EU (TJ_ADDR)
-# and is force-included (clang-cl/MSVC /FI) in the runtime and the game.
+# and is force-included (/FI for clang-cl/MSVC, -include for zig) in the runtime and the game.
 set(TJ_REGION "US" CACHE STRING "Game release: US (NPUA80523) or EU (NPEA00275)")
 set_property(CACHE TJ_REGION PROPERTY STRINGS US EU)
 if(NOT TJ_REGION MATCHES "^(US|EU)$")
     message(FATAL_ERROR "TJ_REGION must be US or EU, not ${TJ_REGION}")
 endif()
-set(TJ_REGION_INCLUDE "$<$<COMPILE_LANGUAGE:C,CXX>:/FI${CMAKE_SOURCE_DIR}/src/tj_region.h>")
+if(MSVC)
+    set(TJ_REGION_INCLUDE "$<$<COMPILE_LANGUAGE:C,CXX>:/FI${CMAKE_SOURCE_DIR}/src/tj_region.h>")
+else()
+    set(TJ_REGION_INCLUDE "$<$<COMPILE_LANGUAGE:C,CXX>:SHELL:-include ${CMAKE_SOURCE_DIR}/src/tj_region.h>")
+endif()
 target_compile_options(ps3recomp_runtime PRIVATE ${TJ_REGION_INCLUDE})
 if(TJ_REGION STREQUAL "EU")
     target_compile_definitions(ps3recomp_runtime PRIVATE TJ_REGION_EU)
@@ -318,21 +335,30 @@ set(TJ_ICON "${CMAKE_SOURCE_DIR}/assets/app-icon.ico")
 if(EXISTS "${CMAKE_SOURCE_DIR}/input/tokyojungle.ico")
     set(TJ_ICON "${CMAKE_SOURCE_DIR}/input/tokyojungle.ico")
 endif()
-# llvm-rc (next to clang-cl) directly: CMake's own .rc step under clang-cl hands clang's line
-# markers to the SDK's rc.exe, which rejects them; and changing CMAKE_RC_COMPILER on an existing
-# build wipes its cache. Without llvm-rc the exe just has no icon.
-get_filename_component(TJ_CC_DIR "${CMAKE_C_COMPILER}" DIRECTORY)
-find_program(TJ_LLVM_RC llvm-rc HINTS "${TJ_CC_DIR}")
-if(WIN32 AND TJ_LLVM_RC)
-    set(TJ_ICON_RES "${CMAKE_BINARY_DIR}/tokyojungle_icon.res")
+if(WIN32 AND NOT MSVC)
+    # zig: its cc compiles a .rc given as a link input itself (a .res is ignored), but fails
+    # ("FileSystemFailure") on an absolute icon path: name it relative to the .rc.
+    file(RELATIVE_PATH TJ_ICON_FROM_RC "${CMAKE_BINARY_DIR}" "${TJ_ICON}")
+    file(WRITE "${CMAKE_BINARY_DIR}/tokyojungle_icon.rc" "1 ICON \"${TJ_ICON_FROM_RC}\"\n")
+    target_link_options(tokyojungle PRIVATE "${CMAKE_BINARY_DIR}/tokyojungle_icon.rc")
+    set_property(TARGET tokyojungle APPEND PROPERTY LINK_DEPENDS "${TJ_ICON}")
+elseif(WIN32)
+    # clang-cl: llvm-rc (next to it) directly. CMake's own .rc step hands clang's line markers
+    # to the SDK's rc.exe, which rejects them; and changing CMAKE_RC_COMPILER on an existing
+    # build wipes its cache. Without llvm-rc the exe has no icon.
     file(WRITE "${CMAKE_BINARY_DIR}/tokyojungle_icon.rc" "1 ICON \"${TJ_ICON}\"\n")
-    add_custom_command(OUTPUT "${TJ_ICON_RES}"
-        COMMAND "${TJ_LLVM_RC}" /no-preprocess "/FO${TJ_ICON_RES}" "${CMAKE_BINARY_DIR}/tokyojungle_icon.rc"
-        DEPENDS "${TJ_ICON}" VERBATIM)
-    add_custom_target(tokyojungle_icon DEPENDS "${TJ_ICON_RES}")
-    add_dependencies(tokyojungle tokyojungle_icon)
-    target_link_options(tokyojungle PRIVATE "${TJ_ICON_RES}")
-    set_property(TARGET tokyojungle APPEND PROPERTY LINK_DEPENDS "${TJ_ICON_RES}")
+    get_filename_component(TJ_CC_DIR "${CMAKE_C_COMPILER}" DIRECTORY)
+    find_program(TJ_LLVM_RC llvm-rc HINTS "${TJ_CC_DIR}")
+    if(TJ_LLVM_RC)
+        set(TJ_ICON_RES "${CMAKE_BINARY_DIR}/tokyojungle_icon.res")
+        add_custom_command(OUTPUT "${TJ_ICON_RES}"
+            COMMAND "${TJ_LLVM_RC}" /no-preprocess "/FO${TJ_ICON_RES}" "${CMAKE_BINARY_DIR}/tokyojungle_icon.rc"
+            DEPENDS "${TJ_ICON}" VERBATIM)
+        add_custom_target(tokyojungle_icon DEPENDS "${TJ_ICON_RES}")
+        add_dependencies(tokyojungle tokyojungle_icon)
+        target_link_options(tokyojungle PRIVATE "${TJ_ICON_RES}")
+        set_property(TARGET tokyojungle APPEND PROPERTY LINK_DEPENDS "${TJ_ICON_RES}")
+    endif()
 endif()
 
 target_include_directories(tokyojungle PRIVATE
@@ -701,6 +727,9 @@ if(WIN32)
         dxguid
         d3dcompiler
         winmm
+        # Pulled in by #pragma comment(lib) under MSVC; zig/mingw needs them named.
+        version      # GetFileVersionInfo (d3dcompiler version in the shader cache key)
+        dbghelp      # MiniDumpWriteDump (crash report)
     )
 else()
     target_link_libraries(tokyojungle PRIVATE

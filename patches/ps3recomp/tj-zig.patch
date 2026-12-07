@@ -1,0 +1,117 @@
+diff --git a/libs/input/cellPad.c b/libs/input/cellPad.c
+index b02b45f..599343c 100644
+--- a/libs/input/cellPad.c
++++ b/libs/input/cellPad.c
+@@ -38,7 +38,9 @@
+   #endif
+   #include <windows.h>
+   #include <xinput.h>
++  #ifdef _MSC_VER   /* mingw (zig) names it xinput1_4: the build links it */
+   #pragma comment(lib, "xinput.lib")
++  #endif
+ #endif
+ 
+ #if PAD_BACKEND_SDL2
+diff --git a/libs/spurs/cellSpurs.c b/libs/spurs/cellSpurs.c
+index c7d5941..e6b4c9d 100644
+--- a/libs/spurs/cellSpurs.c
++++ b/libs/spurs/cellSpurs.c
+@@ -12,6 +12,7 @@
+ #include "cellSpurs.h"
+ #include "../../runtime/ps3_log.h"
+ #include "spu_workload.h"   /* SPU image -> lifted-entry dispatch (runtime/spu) */
++#include "../../runtime/ppu/ppu_memory.h"   /* before spurs_taskset.h: its inline accessors */
+ #include "spurs_taskset.h"  /* REAL BE CellSpursTaskset layout builders (fork Option-B) */
+ #include "jobchain_run_gate.h"
+ #include "jobguard_line_gate.h"
+diff --git a/libs/spurs/spurs_taskset.h b/libs/spurs/spurs_taskset.h
+index 3e4ecb2..1282626 100644
+--- a/libs/spurs/spurs_taskset.h
++++ b/libs/spurs/spurs_taskset.h
+@@ -21,11 +21,15 @@
+ #include <stdint.h>
+ 
+ /* BE guest-memory accessors (defined in runtime/ppu/ppu_loader.cpp).
+- * Signatures match runtime/ppu/ppu_memory.h (32-bit guest EA). */
++ * Signatures match runtime/ppu/ppu_memory.h (32-bit guest EA). Where ppu_memory.h is
++ * already included its static inline versions are used: redeclaring them non-static
++ * here is an error outside MSVC. */
++#ifndef PPU_MEMORY_H
+ uint32_t vm_read32(uint32_t ea);
+ uint64_t vm_read64(uint32_t ea);
+ void     vm_write32(uint32_t ea, uint32_t v);
+ void     vm_write64(uint32_t ea, uint64_t v);
++#endif
+ 
+ /* ---- CellSpursTaskset (main memory, 128-byte aligned) --------------------
+  * The PM reads the task bitsets to pick a ready task and the TaskInfo array for
+diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
+index f833907..b250993 100644
+--- a/libs/video/rsx_d3d12_backend.c
++++ b/libs/video/rsx_d3d12_backend.c
+@@ -58,13 +58,33 @@ extern u64 cellGcmMainMappingGeneration(void);
+ #include <bcrypt.h>           /* SHA-256 shader-cache keys */
+ #include <winver.h>           /* d3dcompiler_47.dll file version */
+ 
++#ifndef __ID3D12GraphicsCommandList8_INTERFACE_DEFINED__
++/* mingw-w64's d3d12.h (zig) stops at ID3D12GraphicsCommandList7. List8 is List7 plus
++ * OMSetFrontAndBackStencilRef at the end of the vtable (Windows SDK d3d12.h). */
++#define __ID3D12GraphicsCommandList8_INTERFACE_DEFINED__
++typedef struct ID3D12GraphicsCommandList8 ID3D12GraphicsCommandList8;
++typedef struct ID3D12GraphicsCommandList8Vtbl {
++    ID3D12GraphicsCommandList7Vtbl list7;
++    void (STDMETHODCALLTYPE *OMSetFrontAndBackStencilRef)(ID3D12GraphicsCommandList8 *This,
++                                                         UINT FrontStencilRef, UINT BackStencilRef);
++} ID3D12GraphicsCommandList8Vtbl;
++struct ID3D12GraphicsCommandList8 { const ID3D12GraphicsCommandList8Vtbl *lpVtbl; };
++static const GUID IID_ID3D12GraphicsCommandList8 =
++    { 0xee936ef9, 0x599d, 0x4d28, { 0x93, 0x8e, 0x23, 0xc4, 0xad, 0x05, 0xce, 0x51 } };
++#endif
++/* Release through the base interface: the same call whichever header declared List8. */
++#define D3D12_LIST8_RELEASE(p) \
++    ((ID3D12GraphicsCommandList*)(p))->lpVtbl->Release((ID3D12GraphicsCommandList*)(p))
++
+ /* We need these GUIDs — define them here to avoid uuid.lib dependency */
+ #include <initguid.h>
+ 
+ /* Link libraries */
+ #pragma comment(lib, "d3d12.lib")
+ #pragma comment(lib, "dxgi.lib")
++#ifdef _MSC_VER   /* mingw (zig) names it d3dcompiler_47: the build links it */
+ #pragma comment(lib, "d3dcompiler.lib")
++#endif
+ #pragma comment(lib, "bcrypt.lib")
+ #pragma comment(lib, "version.lib")
+ 
+@@ -7812,7 +7832,7 @@ static int d3d12_prefix_owner_destroy(u32 slot)
+     if (owner->phase >= 2) return -1;
+     tj_prefix_gpu_release(slot);
+     d3d12_prefix_owner_release_uploads(owner);
+-    if (owner->list8) owner->list8->lpVtbl->Release(owner->list8);
++    if (owner->list8) D3D12_LIST8_RELEASE(owner->list8);
+     if (owner->list) owner->list->lpVtbl->Release(owner->list);
+     if (owner->allocator) owner->allocator->lpVtbl->Release(owner->allocator);
+     if (owner->srv_heap) owner->srv_heap->lpVtbl->Release(owner->srv_heap);
+@@ -29240,7 +29260,7 @@ void rsx_d3d12_backend_shutdown(void)
+     rsx_texture_write_watch_destroy(&s_vp_write_watch);
+     vp_watch_batch_reset(); /* TJ_WATCH_BATCH coverage shares the watch */
+     if (s_d3d.fence_event) CloseHandle(s_d3d.fence_event);
+-    if (s_d3d.cmd_list8) s_d3d.cmd_list8->lpVtbl->Release(s_d3d.cmd_list8);
++    if (s_d3d.cmd_list8) D3D12_LIST8_RELEASE(s_d3d.cmd_list8);
+     if (s_d3d.cmd_list) s_d3d.cmd_list->lpVtbl->Release(s_d3d.cmd_list);
+     for (u32 i = 0; i < FRAME_COUNT; i++) {
+         if (s_d3d.cmd_allocators[i]) s_d3d.cmd_allocators[i]->lpVtbl->Release(s_d3d.cmd_allocators[i]);
+diff --git a/libs/video/rsx_d3d12_clear.c b/libs/video/rsx_d3d12_clear.c
+index 525732f..14a015d 100644
+--- a/libs/video/rsx_d3d12_clear.c
++++ b/libs/video/rsx_d3d12_clear.c
+@@ -8,7 +8,9 @@
+ #include <stdio.h>
+ #include <string.h>
+ 
++#ifdef _MSC_VER   /* mingw (zig) names it d3dcompiler_47: the build links it */
+ #pragma comment(lib, "d3dcompiler.lib")
++#endif
+ 
+ /* Keep C builds independent of uuid.lib / __uuidof. */
+ static const IID rsx_iid_root_signature =

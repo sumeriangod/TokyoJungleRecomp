@@ -66,6 +66,7 @@ project/
 
 # Local run output
 build-clang/
+build-zig/
 run-logs/
 shader-cache/
 
