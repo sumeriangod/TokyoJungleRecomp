@@ -6,7 +6,7 @@
 
 <a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
-[**Download BUILD.bat**](../../releases/latest) · [Quick start](#quick-start) · [Português](#português) · [Controls](#controls) · [How it works](#how-it-works)
+[**Download BUILD.bat**](../../releases/latest) · [Quick start](#quick-start) · [Controls](#controls) · [How it works](#how-it-works)
 
 ![Tokyo Jungle running natively, the title screen](assets/title-screen.gif)
 
@@ -45,7 +45,7 @@ resolution and window settings on the game's page, and Play starts the game dire
 <details>
 <summary><b>What BUILD.bat does</b></summary>
 
-1. Installs anything missing with `winget`: Git, Python 3.11, CMake, Ninja, LLVM,
+1. Installs anything missing with `winget`: Git, Python (any 3.10 or newer is used), CMake, Ninja, LLVM,
    Visual Studio 2022 Build Tools (C++) and FFmpeg. The Visual Studio installer may ask for
    administrator permission.
 2. Downloads ps3recomp at the commit this port was made for and applies the port's patches.
@@ -123,30 +123,14 @@ finishes first.
 | Problem | What to do |
 |---|---|
 | `BUILD.bat` stops with an error | Read the last lines of `build.log`. Run `BUILD.bat` again after fixing it; finished steps are skipped. |
-| "nenhuma pasta com USRDIR\EBOOT.BIN" | The game folder must sit **directly** in the same folder as `BUILD.bat`. |
-| "o RPCS3 nao descriptografou o EBOOT" | The `.rap` isn't this game's license (`UP9000-NPUA80523_00-TOKYOJUNGLE00001`). |
-| "EBOOT descriptografado diferente do esperado" | A different game version; only the NA release (`NPUA80523`, v1.00) is supported. |
+| "no folder with USRDIR\EBOOT.BIN" | The game folder must sit **directly** in the same folder as `BUILD.bat`. |
+| "RPCS3 did not decrypt the EBOOT" | The `.rap` isn't this game's license (`UP9000-NPUA80523_00-TOKYOJUNGLE00001`). |
+| "the decrypted EBOOT is not the supported one" | A different game version; only the NA release (`NPUA80523`, v1.00) is supported. |
 | Movies are skipped | `engine\ffmpeg.exe` is missing; run `BUILD.bat` again. |
 | The controller does nothing | Click the game window once (input only goes to the focused window). |
 | Anything else | Logs of the last session are in `logs\stdout.log` and `logs\stderr.log`. |
 
 To rebuild from scratch, run `BUILD.bat -Rebuild`.
-
-## Português
-
-**Tokyo Jungle do PS3 rodando nativo no Windows, sem emulador.** O jogo não vem incluído: você
-compila a partir da sua própria cópia.
-
-1. Numa pasta nova, coloque o **`BUILD.bat`** (da página de [Releases](../../releases/latest)),
-   a **pasta do jogo extraída** (com `PARAM.SFO` e `USRDIR` dentro) e o arquivo de licença
-   **`UP9000-NPUA80523_00-TOKYOJUNGLE00001.rap`**.
-2. Dê dois cliques no `BUILD.bat` e espere (30 a 60 minutos na primeira vez). Ele instala sozinho
-   o que faltar e grava tudo em `build.log`.
-3. Abra o **`TokyoJungle.exe`**, escolha a resolução (1280×720 ou 2560×1440) e janela ou tela cheia,
-   e jogue. Pra mudar a escolha depois, segure **Shift** ao abrir.
-
-**F1** muda os controles. Se der algum problema, veja o `build.log` (no build) ou a pasta `logs`
-(no jogo).
 
 ## How it works
 

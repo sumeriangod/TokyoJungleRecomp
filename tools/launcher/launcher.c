@@ -95,21 +95,21 @@ static HWND add(HWND parent, const wchar_t* cls, const wchar_t* text, DWORD styl
 static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_CREATE: {
-        add(hwnd, L"BUTTON", L"Resolução", BS_GROUPBOX, 12, 8, 316, 78, 0);
-        add(hwnd, L"BUTTON", L"1280 x 720  (original do PS3, mais leve)",
+        add(hwnd, L"BUTTON", L"Resolution", BS_GROUPBOX, 12, 8, 316, 78, 0);
+        add(hwnd, L"BUTTON", L"1280 x 720  (the PS3's own, lighter)",
             BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 24, 30, 296, 22, ID_RES_720);
-        add(hwnd, L"BUTTON", L"2560 x 1440  (2K, mais nítido)",
+        add(hwnd, L"BUTTON", L"2560 x 1440  (2K, sharper)",
             BS_AUTORADIOBUTTON, 24, 56, 296, 22, ID_RES_2K);
-        add(hwnd, L"BUTTON", L"Tela", BS_GROUPBOX, 12, 94, 316, 78, 0);
-        add(hwnd, L"BUTTON", L"Janela",
+        add(hwnd, L"BUTTON", L"Display", BS_GROUPBOX, 12, 94, 316, 78, 0);
+        add(hwnd, L"BUTTON", L"Window",
             BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 24, 116, 296, 22, ID_WINDOWED);
-        add(hwnd, L"BUTTON", L"Tela cheia",
+        add(hwnd, L"BUTTON", L"Full screen",
             BS_AUTORADIOBUTTON, 24, 142, 296, 22, ID_FULLSCREEN);
-        add(hwnd, L"BUTTON", L"Não perguntar de novo (segure Shift ao abrir para mudar)",
+        add(hwnd, L"BUTTON", L"Don't ask again (hold Shift when opening to change)",
             BS_AUTOCHECKBOX | WS_GROUP | WS_TABSTOP, 14, 180, 316, 22, ID_SKIP);
-        add(hwnd, L"BUTTON", L"Jogar", BS_DEFPUSHBUTTON | WS_GROUP | WS_TABSTOP,
+        add(hwnd, L"BUTTON", L"Play", BS_DEFPUSHBUTTON | WS_GROUP | WS_TABSTOP,
             146, 214, 88, 30, ID_PLAY);
-        add(hwnd, L"BUTTON", L"Sair", BS_PUSHBUTTON | WS_TABSTOP, 240, 214, 88, 30, ID_QUIT);
+        add(hwnd, L"BUTTON", L"Quit", BS_PUSHBUTTON | WS_TABSTOP, 240, 214, 88, 30, ID_QUIT);
         CheckRadioButton(hwnd, ID_RES_720, ID_RES_2K, g_settings.two_k ? ID_RES_2K : ID_RES_720);
         CheckRadioButton(hwnd, ID_WINDOWED, ID_FULLSCREEN,
                          g_settings.fullscreen ? ID_FULLSCREEN : ID_WINDOWED);
@@ -138,7 +138,7 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-/* Returns 1 to start the game, 0 if the player chose Sair. */
+/* Returns 1 to start the game, 0 if the player chose Quit. */
 static int show_settings(HINSTANCE inst) {
     NONCLIENTMETRICSW ncm = { sizeof ncm };
     SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof ncm, &ncm, 0);
@@ -166,7 +166,7 @@ static int show_settings(HINSTANCE inst) {
 
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
-        if (!IsDialogMessageW(hwnd, &msg)) {  /* Tab, Enter = Jogar, Esc = Sair */
+        if (!IsDialogMessageW(hwnd, &msg)) {  /* Tab, Enter = Play, Esc = Quit */
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
@@ -275,12 +275,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
         }
     }
     if (!found)
-        return fail(L"Não encontrei o jogo (tokyojungle.exe) em engine\\ ou build\\tokyojungle\\ ao lado deste launcher.", g_base);
+        return fail(L"The game (tokyojungle.exe) is not in engine\\ or build\\tokyojungle\\ next to this launcher.", g_base);
 
     join(tmp, engine, L"input\\EBOOT.ELF");
-    if (!exists(tmp)) return fail(L"Falta o EBOOT.ELF descriptografado:", tmp);
+    if (!exists(tmp)) return fail(L"The decrypted EBOOT.ELF is missing:", tmp);
     join(tmp, engine, L"input\\PARAM.SFO");
-    if (!exists(tmp)) return fail(L"Falta o PARAM.SFO:", tmp);
+    if (!exists(tmp)) return fail(L"PARAM.SFO is missing:", tmp);
 
     /* Game folder: --game, else [paths] game= in launcher.ini (written by
      * BUILD.bat; a name next to this launcher or a full path), NPUA80523 by default. */
@@ -295,7 +295,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
     if (is_absolute(game_dir)) wcscpy(game, game_dir);
     else join(game, g_base, game_dir);
     join(tmp, game, L"USRDIR");
-    if (!exists(tmp)) return fail(L"Falta a pasta do jogo extraído (NPUA80523 com USRDIR dentro):", game);
+    if (!exists(tmp)) return fail(L"The extracted game folder (NPUA80523 with USRDIR inside) is missing:", game);
 
     wchar_t saves[MAXP], cache[MAXP], controls[MAXP], logs[MAXP], out_log[MAXP], err_log[MAXP];
     join(saves, engine, L"savedata");
@@ -355,7 +355,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
     STARTUPINFOW si = { sizeof si };
     PROCESS_INFORMATION pi;
     if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, engine, &si, &pi))
-        return fail(L"Não consegui iniciar o jogo:", exe);
+        return fail(L"Could not start the game:", exe);
     WaitForSingleObject(pi.hProcess, INFINITE);
     DWORD code = 0;
     GetExitCodeProcess(pi.hProcess, &code);
@@ -370,8 +370,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
         swprintf(text, MAXP + 768,
                  L"Tokyo Jungle closed unexpectedly (error 0x%08lX).\n\n"
                  L"To report it, attach stderr.log, stdout.log and any crash-*.dmp from:\n%ls\n\n"
-                 L"O jogo fechou inesperadamente. Para reportar, anexe esses arquivos da pasta acima.\n\n"
-                 L"Open the logs folder? / Abrir a pasta?",
+                 L"Open the logs folder?",
                  (unsigned long)code, logs);
         if (MessageBoxW(NULL, text, L"Tokyo Jungle", MB_YESNO | MB_ICONERROR) == IDYES) {
             wchar_t open[MAXP + 32];
