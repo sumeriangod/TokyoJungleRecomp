@@ -1,0 +1,33 @@
+diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
+--- a/libs/video/rsx_d3d12_backend.c
++++ b/libs/video/rsx_d3d12_backend.c
+@@ -4933,10 +4933,25 @@ static u32 d3d12_render_scale_parse(void)
+         }
+     }
+     if (n > 2) {
+-        /* 3x on a 2560x1440 output needs the owned present resample. */
+-        fprintf(stderr, "[tj-scale] scale %ld needs the present resample "
+-                "(not in this build); scale 2\n", n);
+-        n = 2;
++        /* 3x on a smaller output needs the owned present resample (not in this
++         * build). Full screen on a monitor of at least 3x the guest size shows
++         * the internal image 1:1 (DXGI stretches it up on a bigger one), so 3x
++         * is allowed there. The monitor's real pixels, whatever the DPI scale. */
++        const u32 gw = s_d3d.width ? s_d3d.width : 1280u;
++        const u32 gh = s_d3d.height ? s_d3d.height : 720u;
++        const char* mode = getenv("TJ_WINDOW_MODE");
++        DEVMODEA dm;
++        memset(&dm, 0, sizeof(dm));
++        dm.dmSize = sizeof(dm);
++        const int full_screen = mode && strcmp(mode, "borderless") == 0;
++        const int fits = EnumDisplaySettingsA(NULL, ENUM_CURRENT_SETTINGS, &dm) &&
++                         dm.dmPelsWidth >= gw * (u32)n && dm.dmPelsHeight >= gh * (u32)n;
++        if (!full_screen || !fits) {
++            fprintf(stderr, "[tj-scale] scale %ld needs full screen on a %ux%u or larger "
++                    "monitor (no present resample in this build); scale 2\n",
++                    n, gw * (u32)n, gh * (u32)n);
++            n = 2;
++        }
+     }
+     return (u32)n;
+ }

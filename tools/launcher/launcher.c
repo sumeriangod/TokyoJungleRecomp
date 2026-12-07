@@ -16,7 +16,8 @@
  *   launcher.ini                 created; the saved choice
  *
  * Command line: -play starts with the saved choice without the window,
- * -2k forces 2560x1440, -fullscreen forces full screen. Holding Shift while
+ * -2k forces 2560x1440, -4k forces 3840x2160 full screen (on a 4K monitor),
+ * -fullscreen forces full screen. Holding Shift while
  * starting shows the window even when "start directly" was ticked.
  *
  * For RecompLauncher (recomplauncher.json), only used when passed:
@@ -38,11 +39,11 @@
 
 #define MAXP 1024
 
-enum { ID_RES_720 = 101, ID_RES_2K, ID_WINDOWED, ID_FULLSCREEN, ID_LANG, ID_SKIP,
+enum { ID_RES_720 = 101, ID_RES_2K, ID_RES_4K, ID_WINDOWED, ID_FULLSCREEN, ID_LANG, ID_SKIP,
        ID_SAVES, ID_LOGS, ID_QUIT, ID_PLAY, ID_LAST };
 
 typedef struct {
-    int two_k;       /* 0: 1280x720, 1: 2560x1440 */
+    int scale;       /* 1: 1280x720, 2: 2560x1440, 3: 3840x2160 (full screen on a 4K monitor) */
     int fullscreen;  /* 0: window, 1: borderless full screen */
     int skip;        /* 1: start directly next time */
     int language;    /* PS3 system language (CELL_SYSUTIL_LANG_*), -1: not chosen yet */
@@ -113,14 +114,19 @@ static void open_folder(const wchar_t* dir) {
 }
 
 static void load_settings(void) {
-    g_settings.two_k = GetPrivateProfileIntW(L"video", L"resolution_2k", 0, g_ini) != 0;
+    /* scale=1..3; older launcher.ini files have resolution_2k=0/1 instead. */
+    const int old_2k = GetPrivateProfileIntW(L"video", L"resolution_2k", 0, g_ini) != 0;
+    g_settings.scale = GetPrivateProfileIntW(L"video", L"scale", old_2k ? 2 : 1, g_ini);
+    if (g_settings.scale < 1 || g_settings.scale > 3) g_settings.scale = 1;
     g_settings.fullscreen = GetPrivateProfileIntW(L"video", L"fullscreen", 0, g_ini) != 0;
     g_settings.skip = GetPrivateProfileIntW(L"launcher", L"dont_ask", 0, g_ini) != 0;
     g_settings.language = GetPrivateProfileIntW(L"game", L"language", -1, g_ini);
 }
 
 static void save_settings(void) {
-    WritePrivateProfileStringW(L"video", L"resolution_2k", g_settings.two_k ? L"1" : L"0", g_ini);
+    const wchar_t* scales[] = { L"1", L"2", L"3" };
+    WritePrivateProfileStringW(L"video", L"scale", scales[g_settings.scale - 1], g_ini);
+    WritePrivateProfileStringW(L"video", L"resolution_2k", NULL, g_ini);  /* replaced by scale */
     WritePrivateProfileStringW(L"video", L"fullscreen", g_settings.fullscreen ? L"1" : L"0", g_ini);
     WritePrivateProfileStringW(L"launcher", L"dont_ask", g_settings.skip ? L"1" : L"0", g_ini);
     if (g_settings.language >= 0) {
@@ -187,7 +193,7 @@ static HWND g_hot;   /* button under the mouse */
 static int g_y_res, g_y_display, g_y_lang;
 
 static const wchar_t* const g_names[ID_LAST - ID_RES_720] = {
-    L"1280 \x00D7 720", L"2560 \x00D7 1440", L"Window", L"Full screen", L"Language",
+    L"1280 \x00D7 720", L"2560 \x00D7 1440", L"3840 \x00D7 2160", L"Window", L"Full screen", L"Language",
     L"Start the game directly next time (hold Shift to see this window)",
     L"Saves", L"Logs", L"Quit", L"Play",
 };
@@ -197,10 +203,22 @@ static HFONT font(int px, int weight, const wchar_t* face) {
                        CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, face);
 }
 
+/* 3840x2160 needs full screen on a monitor with at least that many real pixels: the game's
+ * renderer has no downscale for smaller ones (patches/ps3recomp/tj-render-4k.patch). */
+static int g_4k_ok;
+static int monitor_fits_4k(void) {
+    DEVMODEW dm;
+    memset(&dm, 0, sizeof dm);
+    dm.dmSize = sizeof dm;
+    return EnumDisplaySettingsW(NULL, ENUM_CURRENT_SETTINGS, &dm) &&
+           dm.dmPelsWidth >= 3840 && dm.dmPelsHeight >= 2160;
+}
+
 static int is_on(int id) {
     switch (id) {
-    case ID_RES_720:    return !g_settings.two_k;
-    case ID_RES_2K:     return g_settings.two_k;
+    case ID_RES_720:    return g_settings.scale == 1;
+    case ID_RES_2K:     return g_settings.scale == 2;
+    case ID_RES_4K:     return g_settings.scale == 3;
     case ID_WINDOWED:   return !g_settings.fullscreen;
     case ID_FULLSCREEN: return g_settings.fullscreen;
     case ID_SKIP:       return g_settings.skip;
@@ -315,8 +333,10 @@ static void paint(HWND hwnd, HDC dc) {
 
     text_at(mem, g_f_label, C_DIM, m, g_y_res, w, S(18), L"RESOLUTION", DT_LEFT | DT_SINGLELINE);
     text_at(mem, g_f_hint, C_DIM, m, g_y_res + S(LABEL_H + TOGGLE_H + 8), w, S(RES_HINT_H),
-            L"1280 \x00D7 720 is the PS3's own and lighter. 2560 \x00D7 1440 is sharper; "
-            L"on a 1080p screen it works as supersampling.", DT_LEFT | DT_WORDBREAK);
+            g_4k_ok ? L"1280 \x00D7 720 is the PS3's own and lighter. The others are sharper; "
+                      L"3840 \x00D7 2160 plays full screen."
+                    : L"1280 \x00D7 720 is the PS3's own and lighter. 2560 \x00D7 1440 is sharper; "
+                      L"on a 1080p screen it works as supersampling.", DT_LEFT | DT_WORDBREAK);
     text_at(mem, g_f_label, C_DIM, m, g_y_display, w, S(18), L"DISPLAY", DT_LEFT | DT_SINGLELINE);
     text_at(mem, g_f_hint, C_DIM, m, g_y_display + S(LABEL_H + TOGGLE_H + 8), w, S(DISPLAY_HINT_H),
             L"Full screen fills the monitor without changing its resolution.", DT_LEFT | DT_SINGLELINE);
@@ -465,8 +485,15 @@ static int layout(HWND hwnd) {
     int y = BANNER_H + 22;
     g_y_res = S(y);
     y += LABEL_H;
-    add(hwnd, ID_RES_720, MARGIN, y, half, TOGGLE_H);
-    add(hwnd, ID_RES_2K, MARGIN + half + GAP, y, half, TOGGLE_H);
+    if (g_4k_ok) {
+        const int third = (WIN_W - 2 * MARGIN - 2 * GAP) / 3;
+        add(hwnd, ID_RES_720, MARGIN, y, third, TOGGLE_H);
+        add(hwnd, ID_RES_2K, MARGIN + third + GAP, y, third, TOGGLE_H);
+        add(hwnd, ID_RES_4K, MARGIN + 2 * (third + GAP), y, third, TOGGLE_H);
+    } else {
+        add(hwnd, ID_RES_720, MARGIN, y, half, TOGGLE_H);
+        add(hwnd, ID_RES_2K, MARGIN + half + GAP, y, half, TOGGLE_H);
+    }
     y += TOGGLE_H + 8 + RES_HINT_H + 14;
     g_y_display = S(y);
     y += LABEL_H;
@@ -517,9 +544,13 @@ static LRESULT CALLBACK settings_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_COMMAND: {
         const int id = LOWORD(wp);
         switch (id) {
-        case ID_RES_720:    g_settings.two_k = 0; break;
-        case ID_RES_2K:     g_settings.two_k = 1; break;
-        case ID_WINDOWED:   g_settings.fullscreen = 0; break;
+        case ID_RES_720:    g_settings.scale = 1; break;
+        case ID_RES_2K:     g_settings.scale = 2; break;
+        case ID_RES_4K:     g_settings.scale = 3; g_settings.fullscreen = 1; break;
+        case ID_WINDOWED:   /* 3840x2160 only plays full screen */
+            g_settings.fullscreen = 0;
+            if (g_settings.scale == 3) g_settings.scale = 2;
+            break;
         case ID_FULLSCREEN: g_settings.fullscreen = 1; break;
         case ID_LANG: {
             /* A click on the left half steps back; Space and the right half step forward. */
@@ -671,9 +702,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
     const wchar_t* selfname = slash ? slash + 1 : self;
     join(g_ini, g_base, L"launcher.ini");
     load_settings();
+    g_4k_ok = monitor_fits_4k();
+    if (g_settings.scale == 3 && !g_4k_ok) g_settings.scale = 2;  /* moved to a smaller monitor */
 
     /* Arguments one by one, so a --game path can't be read as an option. */
-    int arg_play = 0, arg_2k = 0, arg_full = 0, arg_prepare = 0;
+    int arg_play = 0, arg_2k = 0, arg_4k = 0, arg_full = 0, arg_prepare = 0;
     const wchar_t* arg_game = NULL;
     for (int i = 1; i < __argc; i++) {
         const wchar_t* a = __wargv[i];
@@ -681,6 +714,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
         else if (!_wcsicmp(a, L"--prepare")) arg_prepare = 1;
         else if (wcsstr(a, L"-play")) arg_play = 1;
         else if (wcsstr(a, L"-2k") || wcsstr(a, L"-2K")) arg_2k = 1;
+        else if (wcsstr(a, L"-4k") || wcsstr(a, L"-4K")) arg_4k = g_4k_ok;
         else if (wcsstr(a, L"-fullscreen")) arg_full = 1;
     }
     if (wcsstr(selfname, L"2K") || wcsstr(selfname, L"2k")) arg_2k = 1;
@@ -730,12 +764,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
     join(g_art, game, L"PIC1.PNG");
     find_languages(game);
 
-    if (!arg_play && !arg_2k && !arg_full && (!g_settings.skip || shift)) {
+    if (!arg_play && !arg_2k && !arg_4k && !arg_full && (!g_settings.skip || shift)) {
         if (!show_settings(inst)) return 0;
         save_settings();
     }
-    if (arg_2k) g_settings.two_k = 1;
-    if (arg_full) g_settings.fullscreen = 1;
+    if (arg_2k) g_settings.scale = 2;
+    if (arg_4k) g_settings.scale = 3;
+    if (arg_full || g_settings.scale == 3) g_settings.fullscreen = 1;
 
     CreateDirectoryW(g_saves, NULL);
     CreateDirectoryW(cache, NULL);
@@ -776,8 +811,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
     for (size_t i = 0; i < sizeof recommended / sizeof recommended[0]; i++)
         SetEnvironmentVariableW(recommended[i][0], recommended[i][1]);
 
-    if (g_settings.two_k) {
-        SetEnvironmentVariableW(L"TJ_RENDER_SCALE", L"2");
+    if (g_settings.scale > 1) {
+        SetEnvironmentVariableW(L"TJ_RENDER_SCALE", g_settings.scale == 3 ? L"3" : L"2");
         SetEnvironmentVariableW(L"TJ_VBLANK_SOURCE", L"display");
         SetEnvironmentVariableW(L"TJ_PRESENT_PHASE", L"1");
     }

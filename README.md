@@ -74,7 +74,7 @@ its decrypted contents (the original is kept as `tj.edat.original`).
 
 | Option | Choices |
 |---|---|
-| **Resolution** | 1280×720 (the PS3's, lighter) · 2560×1440 (2K, sharper; on a 1080p screen it acts as supersampling) |
+| **Resolution** | 1280×720 (the PS3's, lighter) · 2560×1440 (2K, sharper; on a 1080p screen it acts as supersampling) · 3840×2160 (4K, full screen; listed only on a monitor with at least 3840×2160 pixels) |
 | **Display** | Window · Full screen (any monitor) |
 | **Language** | The languages your copy has: English, French, Spanish, Portuguese (North America); English, French, German, Italian, Spanish, Dutch, Portuguese, Russian, Finnish, Swedish, Danish, Norwegian, Polish (Europe). Starts on your Windows language when the game has it. |
 | **Start the game directly next time** | Skips the window. Hold **Shift** while opening it to see the window again. |
@@ -83,7 +83,7 @@ its decrypted contents (the original is kept as `tj.edat.original`).
 Enter plays, Esc quits, Tab moves between the buttons.
 
 Command line (handy for Steam shortcuts): `-play` uses the saved choice, `-2k` forces 2560×1440,
-`-fullscreen` forces full screen.
+`-4k` forces 3840×2160 full screen (on a 4K monitor), `-fullscreen` forces full screen.
 
 ![Grass at the PS3's 720p (left) and in 2K mode (right)](assets/grass-720p-vs-2k.png)
 
@@ -186,6 +186,8 @@ newer ps3recomp tools and steps than the README listed. This fork scripts all of
   data moved); `scripts/region_map.py check` verifies every one of them against both EBOOTs.
   The game's language is the PS3 system language the launcher passes (`TJ_SYSTEM_LANGUAGE`,
   read by `cellSysutilGetSystemParamInt`; `patches/ps3recomp/tj-region.patch`).
+- 4K: `patches/ps3recomp/tj-render-4k.patch` lets the renderer use 3x (3840×2160) when it plays full
+  screen on a monitor with at least that many pixels, where no downscale is needed.
 
 </details>
 
@@ -202,6 +204,7 @@ cd ps3recomp && git checkout d7fff845aca42b5083791801a01d150f5f0ec18c
 git apply ../tokyojungle/patches/ps3recomp/ps3recomp-tokyojungle-2026-10-17.patch
 git apply ../tokyojungle/patches/ps3recomp/tj-build-fixes.patch
 git apply ../tokyojungle/patches/ps3recomp/tj-region.patch
+git apply ../tokyojungle/patches/ps3recomp/tj-render-4k.patch
 cd ../tokyojungle
 pip install -r requirements.txt
 cp /path/to/EBOOT.ELF /path/to/PARAM.SFO input/
