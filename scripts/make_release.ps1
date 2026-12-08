@@ -11,7 +11,7 @@
 #   tools\zig\             zig with lib\libcxx and lib\libcxxabi: the C/C++ compiler
 #   tools\python\          a portable CPython 3.12, requirements.txt's packages in Lib\site-packages
 #   tools\cmake\           cmake.exe and its modules
-#   tools\ninja.exe
+#   tools\ninja.exe        with its license, tools\ninja-COPYING.txt (scripts\ninja-COPYING.txt)
 #   tools\ffmpeg.exe       only with -FFmpeg (else the build finds or installs FFmpeg)
 # The launcher builds the game with these (scripts\tj_build_all.ps1 -Bundled): no winget,
 # no Git, no Visual Studio. No game data: the game is built from the player's own copy.
@@ -44,7 +44,7 @@ function Copy-Tree($from, $to) {
 $Head = (git -C $Repo rev-parse HEAD).Trim()
 if (-not $Test) {
     if (git -C $Repo status --porcelain --untracked-files=no) { throw 'uncommitted changes: commit them first' }
-    if (-not $env:GITHUB_ACTIONS -and -not (git -C $Repo branch -r --contains $Head)) { throw "commit $Head is not pushed: push it first" }
+    if (-not (git -C $Repo branch -r --contains $Head)) { throw "commit $Head is not pushed: push it first" }
 }
 
 # --- source\: this project and the patched ps3recomp, read from tj_build_all.ps1 -----------
@@ -99,6 +99,7 @@ Get-ChildItem (Join-Path $CMake 'share') -Directory -Filter 'cmake-*' | ForEach-
 Get-ChildItem (Join-Path $CMake 'doc') -Recurse -Filter 'Copyright.txt' | Select-Object -First 1 |
     ForEach-Object { Copy-Item $_.FullName (Join-Path $T 'cmake\Copyright.txt') }
 Copy-Item $Ninja (Join-Path $T 'ninja.exe')
+Copy-Item (Join-Path $PSScriptRoot 'ninja-COPYING.txt') $T    # Apache-2.0 asks for a copy of the license
 if ($FFmpeg) { Copy-Item $FFmpeg (Join-Path $T 'ffmpeg.exe') }
 
 # --- the launcher (same command as tj_build_all.ps1 -Bundled) ----------------------------------
@@ -124,7 +125,7 @@ tools\python       CPython 3.12, PSF License (tools\python\LICENSE.txt), python.
                    pycryptodome (BSD-2-Clause / public domain), construct (MIT), tabulate (MIT),
                    tqdm (MPL-2.0 and MIT), colorama (BSD-3-Clause)
 tools\cmake        CMake, BSD-3-Clause (tools\cmake\Copyright.txt), cmake.org
-tools\ninja.exe    Ninja, Apache-2.0, ninja-build.org
+tools\ninja.exe    Ninja, Apache-2.0 (tools\ninja-COPYING.txt), ninja-build.org
 $(if ($FFmpeg) { "tools\ffmpeg.exe   FFmpeg, GPL (gyan.dev build), source at ffmpeg.org and github.com/GyanD/codexffmpeg" })
 "@ | Set-Content -LiteralPath (Join-Path $Stage 'THIRD-PARTY.txt') -Encoding ASCII
 

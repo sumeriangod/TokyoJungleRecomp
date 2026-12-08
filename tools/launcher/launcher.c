@@ -522,7 +522,7 @@ static void paint_setup(HDC mem, int m, int w) {
         swprintf(status, 700, L"This version of Tokyo Jungle Recomp needs the game built again. "
                  L"Your saves and settings stay.");
     } else {
-        swprintf(status, 700, L"The first build takes 30\x2013" L"60 minutes. You can use the PC "
+        swprintf(status, 700, L"The first build takes 5\x2013" L"30 minutes. You can use the PC "
                  L"meanwhile; keep this window open.");
     }
     text_at(mem, g_f_hint, color, m, g_y_build + S(LABEL_H + PROGRESS_H + 8), w, S(BUILD_HINT_H),

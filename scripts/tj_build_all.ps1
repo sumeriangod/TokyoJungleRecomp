@@ -361,7 +361,7 @@ if ($Rebuild -or $stale -or -not (Test-Path $Exe)) {
     Run 'tj_extract_spu_images.py' { & $py scripts\tj_extract_spu_images.py }
     Run 'tj_lift_spu.py' { & $py scripts\tj_lift_spu.py }
     Run 'fuse_spu_loops.py' { & $py -I scripts\fuse_spu_loops.py --apply }
-    Say 'Compiling the game -- 20 to 60 minutes' 0.4
+    Say 'Compiling the game -- 5 to 30 minutes' 0.4
     $jobs = @()
     if ($Bundled) {
         Run 'cmake configure' { cmake -B $BuildDir -G Ninja -DCMAKE_BUILD_TYPE=Release `

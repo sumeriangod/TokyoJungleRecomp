@@ -14,7 +14,7 @@
   "prepare": {
     "program": ["TokyoJungle.exe"],
     "args": ["--prepare", "--game", "{input:game}"],
-    "label": "Building the game from your copy (30 to 60 minutes the first time)"
+    "label": "Building the game from your copy (5 to 30 minutes the first time)"
   },
   "start": {
     "program": ["TokyoJungle.exe"],

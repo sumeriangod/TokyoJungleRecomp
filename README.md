@@ -34,7 +34,7 @@ license file: the North American (`NPUA80523`) or the European (`NPEA00275`) PSN
    `TokyoJungle.exe`; otherwise add it with the button:
    `UP9000-NPUA80523_00-TOKYOJUNGLE00001.rap` (North America) or
    `EP9000-NPEA00275_00-00000020120613AR.rap` (Europe).
-4. Press **Build the game** and wait. The first build takes **30–60 minutes**; the window shows the
+4. Press **Build the game** and wait. The first build takes **5–30 minutes**; the window shows the
    step it is on. When it's done, the normal launcher window appears: pick the resolution and play.
 
 That's it. If something goes wrong, **Build log** opens the full log (`build.log` in the same folder).
