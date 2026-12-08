@@ -17,6 +17,8 @@
 
 namespace {
 namespace fs=std::filesystem;
+// cellSaveData's paths are narrow fopen/stat paths: on Windows they use the ANSI code page,
+// not UTF-8, so convert with fs::path(char*) and .string(), never u8path (it throws on accented folders).
 void no_links(const fs::path& path) {
     for(auto p=fs::absolute(path);!p.empty();) {
         std::error_code ec;const auto status=fs::symlink_status(p,ec);
@@ -96,7 +98,7 @@ extern "C" int tj_savedata_transaction_begin(const char* directory,int is_save) 
     if(!directory||!*directory||active)return 0;
     try {
         auto tx=std::make_unique<Transaction>();tx->writing=is_save!=0;
-        tx->original=fs::absolute(fs::u8path(directory)).lexically_normal();
+        tx->original=fs::absolute(fs::path(directory)).lexically_normal();
         checked_tree(tx->original);
         tx->work=tx->original.parent_path()/".savedata-recovery"/tx->original.filename();
         no_links(tx->work);fs::create_directories(tx->work);
@@ -130,8 +132,8 @@ extern "C" int tj_savedata_transaction_route(char* path,size_t capacity) {
     if(!path||!capacity)return 0;
     if(!active||!active->writing)return 1;
     try {
-        if(fs::absolute(fs::u8path(path)).lexically_normal()!=active->original)return 1;
-        const auto stage=active->pending.u8string();
+        if(fs::absolute(fs::path(path)).lexically_normal()!=active->original)return 1;
+        const auto stage=active->pending.string();
         if(stage.size()>=capacity)return 0;
         std::memcpy(path,stage.c_str(),stage.size()+1);return 1;
     }catch(...){return 0;}
@@ -182,7 +184,7 @@ extern "C" int tj_savedata_transaction_delete(const char* directory) {
 extern "C" int tj_savedata_transaction_recover_root(const char* directory) {
     if(!directory||!*directory)return 0;
     try {
-        const auto root=fs::absolute(fs::u8path(directory)).lexically_normal();
+        const auto root=fs::absolute(fs::path(directory)).lexically_normal();
         const auto recovery=root/".savedata-recovery";no_links(recovery);
         if(!fs::exists(recovery))return 1;
         for(const auto& entry:fs::directory_iterator(recovery)) {
@@ -190,8 +192,7 @@ extern "C" int tj_savedata_transaction_recover_root(const char* directory) {
             const auto original=root/entry.path().filename();no_links(original);
             const auto previous=entry.path()/"previous";no_links(previous);
             if(!fs::exists(original)&&fs::exists(previous)) {
-                const auto utf8=original.u8string();
-                const std::string bytes(reinterpret_cast<const char*>(utf8.data()),utf8.size());
+                const auto bytes=original.string();
                 if(!tj_savedata_transaction_begin(bytes.c_str(),0))return 0;
                 if(!tj_savedata_transaction_finish(1))return 0;
             }
