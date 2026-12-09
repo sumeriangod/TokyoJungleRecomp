@@ -38,6 +38,8 @@ license file: the North American (`NPUA80523`) or the European (`NPEA00275`) PSN
    step it is on. When it's done, the normal launcher window appears: pick the resolution and play.
 
 That's it. If something goes wrong, **Build log** opens the full log (`build.log` in the same folder).
+Still stuck, or a problem in the game? [Open an issue](../../issues/new/choose) and attach the log:
+`build.log` for the build, the files that **Logs** opens for the game.
 
 **Updates:** unzip a new release over the old one. Its `TokyoJungle.exe` sees that the game was
 built from an older version and shows the setup screen again: press **Build the game**. Your saves

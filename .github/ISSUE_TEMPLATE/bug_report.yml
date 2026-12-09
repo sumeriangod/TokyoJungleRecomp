@@ -1,0 +1,55 @@
+name: Bug report
+description: Something doesn't work in the build, the launcher or the game.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please attach only logs and screenshots, never game files
+        (EBOOT, `.rap`, `tj.edat` or the `engine` folder).
+  - type: dropdown
+    id: release
+    attributes:
+      label: Your copy of the game
+      options:
+        - North America (NPUA80523)
+        - Europe (NPEA00275)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Tokyo Jungle Recomp version
+      description: The version in the zip's name (TokyoJungle-Recomp-<version>-Windows-x64.zip), or "RecompLauncher".
+  - type: dropdown
+    id: when
+    attributes:
+      label: When did it happen?
+      options:
+        - During the build (setup screen)
+        - In the launcher window
+        - In the game
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected and what you saw. Screenshots help.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        Build problem: attach `build.log` (next to `TokyoJungle.exe`; the **Build log** button opens it).
+        Game problem: press **Logs** in the launcher and attach the files of that folder.
+      placeholder: Drag the log files here.
+    validations:
+      required: true
+  - type: input
+    id: pc
+    attributes:
+      label: PC
+      description: Windows version and graphics card, for example "Windows 11, RTX 3060".
