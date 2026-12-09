@@ -78,7 +78,7 @@ Then it opens a window before the game, with your copy's own `PIC1.PNG` art on t
 
 | Option | Choices |
 |---|---|
-| **Resolution** | 1280×720 (the PS3's, lighter) · 2560×1440 (2K, sharper; on a 1080p screen it acts as supersampling) · 3840×2160 (4K, full screen; listed only on a monitor with at least 3840×2160 pixels) |
+| **Resolution** | 1280×720 (the PS3's, lighter) · 2560×1440 (2K, sharper; on a 1080p screen it acts as supersampling) · 3840×2160 (4K, full screen; listed only on a monitor with at least 3840×2160 pixels). See [Resolution and smoothing](#resolution-and-smoothing). |
 | **Display** | Window · Full screen (any monitor) |
 | **Language** | The languages your copy has: English, French, Spanish, Portuguese (North America); English, French, German, Italian, Spanish, Dutch, Portuguese, Russian, Finnish, Swedish, Danish, Norwegian, Polish (Europe). Starts on your Windows language when the game has it. |
 | **Show the FPS counter** | Frames per second in the top-left corner. In the game, **F1** (Options) turns it on and off too; both places keep the same choice. |
@@ -93,6 +93,28 @@ Command line (handy for Steam shortcuts): `-play` uses the saved choice, `-2k` f
 ![Grass at the PS3's 720p (left) and in 2K mode (right)](assets/grass-720p-vs-2k.png)
 
 *Left: the PS3's 720p. Right: 2K mode.*
+
+### Resolution and smoothing
+
+The game draws at the PS3's 1280×720 multiplied by a whole number: ×1 (1280×720), ×2 (2560×1440)
+or ×3 (3840×2160). That's why there is no 1920×1080: it would be ×1.5, which the renderer can't do.
+
+| Your screen | Pick | Why |
+|---|---|---|
+| 1080p | 2560×1440 | Drawn at 1440p and shrunk to your screen (supersampling): sharper than a plain 1080p image. |
+| 1440p | 2560×1440 | Your screen's own resolution. |
+| 4K | 3840×2160 | Full screen, one game pixel per screen pixel. |
+| Any, with a weak graphics card (e.g. a laptop's integrated graphics) | 1280×720 | The lightest; in full screen Windows stretches it to fill the monitor. |
+
+**4K only on 4K monitors:** the renderer can't shrink a 4K image to a smaller screen yet, so the
+launcher lists 3840×2160 only when your monitor has at least that many pixels.
+
+**Smoothing** (in the game, **F1**): Off, FXAA or **SMAA** (the default). Both soften jagged edges;
+SMAA keeps more detail than FXAA. They replace the PS3's own anti-aliasing (MLAA), which the port
+skips because it was the slowest part of each frame.
+
+**No DLSS or FSR:** the game is light (4K plays smoothly on the PC it was tested on), and DLSS and
+FSR 2/3 need data a PS3 game doesn't produce, such as how each pixel moves between frames.
 
 ## Status: playable
 
