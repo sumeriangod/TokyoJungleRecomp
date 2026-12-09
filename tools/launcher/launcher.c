@@ -296,7 +296,7 @@ static int g_y_folder, g_y_rap, g_y_build;   /* setup screen */
 
 static const wchar_t* const g_names[ID_LAST - ID_RES_720] = {
     L"1280 \x00D7 720", L"2560 \x00D7 1440", L"3840 \x00D7 2160", L"Window", L"Full screen", L"Language",
-    L"Show the FPS counter (F1 in the game changes it too)",
+    L"Show the FPS counter (also in the game's Options, F1)",
     L"Start the game directly next time (hold Shift to see this window)",
     L"Saves", L"Logs", L"Quit", L"Play",
     L"Game folder", L"License", L"Build the game", L"Build log",
