@@ -1,45 +1,54 @@
-<div align="center">
-
 # Tokyo Jungle Recomp
 
-**Tokyo Jungle (PS3, 2012) as a native Windows program. No emulator.**
+<p align="center"><a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a></p>
 
-<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
-
-[**Download**](../../releases/latest) · [Quick start](#quick-start) · [Controls](#controls) · [How it works](#how-it-works)
+A native Windows port of **Tokyo Jungle** (PS3, 2012), made by **static recompilation** with
+[ps3recomp](https://github.com/sp00nznet/ps3recomp). The game's PowerPC code (PPU) and its 18 SPU
+programs are translated to C/C++ and compiled on your PC. A native runtime stands in for the PS3's
+system software, sound and input, and the PS3's graphics (RSX) run on Direct3D 12. Nothing is
+emulated at run time.
 
 ![Tokyo Jungle running natively, the title screen](assets/title-screen.gif)
 
-</div>
+- **Both PSN releases**: North America and Europe, with the European release's 13 languages
+  (Italian, French, German, Spanish...) and a language choice for both
+- **60 FPS, 2K and 4K**, with SMAA or FXAA smoothing and an FPS counter
+- **PC controls**: keyboard, mouse buttons and Xbox-style controllers, remappable in the game; menus
+  show your keys instead of PS3 buttons
+- **Safer saves**: a save that fails keeps the previous one
+- **Built with a double-click**: the launcher builds the game from your copy with the tools in the zip
 
 Tokyo Jungle was a digital-only PS3 exclusive whose studios are gone, and the PS3 store is closing.
-This project turns the game's own PS3 code into a Windows program with
-[ps3recomp](https://github.com/sp00nznet/ps3recomp). **No game data is included:** you build it
-from your own copy, with a double-click.
+This repository is a fork of [SilvioDiaz/tokyojungle](https://github.com/SilvioDiaz/tokyojungle), the
+port started by [sp00nznet](https://github.com/sp00nznet): see [Credits](#credits).
 
-This fork of [SilvioDiaz/tokyojungle](https://github.com/SilvioDiaz/tokyojungle) adds the
-**European release** with its 13 languages (Italian, French, German, Spanish...), a language choice
-for both releases, **4K** on 4K monitors, an **FPS counter**, safer saves and a new launcher.
+> **Made with AI.** This fork's changes (the European release, the launcher, 4K, the in-game options,
+> SMAA and the build) were written by an AI agent (Claude), directed and play-tested by a person.
 
-## Quick start
+> **You need your own copy of the game.** This repository contains no game data: no code, assets,
+> text or license files from Tokyo Jungle. You point the launcher at your own copy, and everything
+> made from it is generated on your machine.
+
+## Play it
 
 You need Windows 10/11 (64-bit), about 10 GB free, and **your own copy** of Tokyo Jungle with its
-license file: the North American (`NPUA80523`) or the European (`NPEA00275`) PSN release, v1.00
-(without the 1.01 update).
+license file (`.rap`): the North American (`NPUA80523`) or the European (`NPEA00275`) PSN release,
+v1.00 (without the 1.01 update).
 
-1. Unzip the release zip (from the Releases page) in a new folder and open **`TokyoJungle.exe`**.
+Download `TokyoJungle-Recomp-<version>-Windows-x64.zip` from the
+[latest release](https://github.com/sumeriangod/TokyoJungleRecomp/releases/latest) and unzip it in a
+new folder. Then:
+
+1. **Start `TokyoJungle.exe`.**
 2. **Game folder:** choose your extracted game, the folder with `PARAM.SFO` and `USRDIR` inside.
    The launcher tells you which release it is.
 3. **License:** the launcher finds your `.rap` in the game folder, the folder above it or next to
    `TokyoJungle.exe`; otherwise add it with the button:
    `UP9000-NPUA80523_00-TOKYOJUNGLE00001.rap` (North America) or
    `EP9000-NPEA00275_00-00000020120613AR.rap` (Europe).
-4. Press **Build the game** and wait. The first build takes **5–30 minutes**; the window shows the
-   step it is on. When it's done, the normal launcher window appears: pick the resolution and play.
-
-That's it. If something goes wrong, **Build log** opens the full log (`build.log` in the same folder).
-Still stuck, or a problem in the game? [Open an issue](../../issues/new/choose) and attach the log:
-`build.log` for the build, the files that **Logs** opens for the game.
+4. **Build the game** and wait. The first build takes **5–30 minutes**; the window shows the step
+   it is on. When it's done, the normal [launcher window](#the-launcher) appears: pick the
+   resolution and press **Play**.
 
 **Updates:** unzip a new release over the old one. Its `TokyoJungle.exe` sees that the game was
 built from an older version and shows the setup screen again: press **Build the game**. Your saves
@@ -47,8 +56,13 @@ and settings stay.
 
 **With [RecompLauncher](https://recomplauncher.com):** install Tokyo Jungle Recomp there and pick your
 game folder (put the `.rap` inside it). The launcher runs the same build on its setup screen, and Play
-opens the game's own launcher window (below). In RecompLauncher's big-picture mode the game starts
-straight away in full screen, with the choices last saved in that window.
+opens the game's own launcher window. In RecompLauncher's big-picture mode the game starts straight
+away in full screen, with the choices last saved in that window.
+
+**If something goes wrong,** press **Build log** (a build problem) or **Logs** (a game problem), and
+see [Troubleshooting](#troubleshooting). Still stuck?
+[Open an issue](https://github.com/sumeriangod/TokyoJungleRecomp/issues/new/choose) and attach the
+log: `build.log` for the build, the files that **Logs** opens for the game.
 
 <details>
 <summary><b>What the build does</b></summary>
@@ -75,8 +89,8 @@ its decrypted contents (the original is kept as `tj.edat.original`).
 
 ## The launcher
 
-Until the game is built, `TokyoJungle.exe` shows the setup screen of the [Quick start](#quick-start).
-Then it opens a window before the game, with your copy's own `PIC1.PNG` art on top:
+Until the game is built, `TokyoJungle.exe` shows the setup screen of [Play it](#play-it). Then it
+opens a window before the game, with your copy's own `PIC1.PNG` art on top:
 
 | Option | Choices |
 |---|---|
@@ -91,10 +105,6 @@ Enter plays, Esc quits, Tab moves between the buttons.
 
 Command line (handy for Steam shortcuts): `-play` uses the saved choice, `-2k` forces 2560×1440,
 `-4k` forces 3840×2160 full screen (on a 4K monitor), `-fullscreen` forces full screen.
-
-![Grass at the PS3's 720p (left) and in 2K mode (right)](assets/grass-720p-vs-2k.png)
-
-*Left: the PS3's 720p. Right: 2K mode.*
 
 ### Resolution and smoothing
 
@@ -118,23 +128,15 @@ skips because it was the slowest part of each frame.
 **No DLSS or FSR:** the game is light (4K plays smoothly on the PC it was tested on), and DLSS and
 FSR 2/3 need data a PS3 game doesn't produce, such as how each pixel moves between frames.
 
-## Status: playable
+![Grass at the PS3's 720p (left) and in 2K mode (right)](assets/grass-720p-vs-2k.png)
 
-- **Survival mode works start to finish.** A full **102-year run** (about 2 hours) was played with
-  no crash or freeze.
-- **60 FPS**, including big fights.
-- **Movies, player and animal models, menus, sound and PC controls** work in builds made by the
-  launcher.
-- **Still to check:** Story mode, save and reload across sessions, local 2-player, and Steam Deck /
-  Proton.
-
-![The game's Stats screen after the run: Max years survived 102](assets/stats-102-years.jpg)
+*Left: the PS3's 720p. Right: 2K mode.*
 
 ## Controls
 
 Keyboard, mouse buttons and Xbox-style controllers all work. Press **F2** in game (or
 **Back + Start** on a controller) to change any key or button; changes save to
-`engine\controls.ini` and apply right away. Menus show your PC keys instead of PS3 buttons.
+`engine\controls.ini` and apply right away.
 
 **F1** opens the in-game Options: FPS counter, smoothing (off, FXAA or SMAA), keyboard prompts,
 vibration and volume. Changes apply at once and are remembered (`launcher.ini`).
@@ -157,6 +159,11 @@ The first connected controller is player 1, whatever slot Windows gives it (with
 the real pad often isn't in the first slot). To quit, close the window; a save in progress
 finishes first.
 
+With keyboard and mouse, menus show your PC keys instead of PS3 buttons (F1 > Keyboard prompts);
+with a controller they keep the original PS3 buttons:
+
+![The game's PS3 button prompts and the PC key prompts that replace them](assets/pc-key-prompts.png)
+
 ![The in-game Controls screen](assets/controls-screen.jpg)
 
 ## Troubleshooting
@@ -169,9 +176,26 @@ finishes first.
 | "the decrypted EBOOT is not the supported one" | A different game version: only v1.00 of `NPUA80523` or `NPEA00275` is supported, without the 1.01 update. |
 | Movies are skipped | `engine\ffmpeg.exe` is missing; build again with `TokyoJungle.exe --rebuild`. |
 | The controller does nothing | Click the game window once (input only goes to the focused window). |
-| Anything else | Logs of the last session are in `logs\stdout.log` and `logs\stderr.log`. |
+| Anything else | Logs of the last session are in `logs\stdout.log` and `logs\stderr.log`; [open an issue](https://github.com/sumeriangod/TokyoJungleRecomp/issues/new/choose) with them. |
 
 To rebuild from scratch, start `TokyoJungle.exe --rebuild` (from a command line or a shortcut).
+
+## Status
+
+**Playable.** Windows only.
+
+| Feature | Status |
+|---|---|
+| Survival mode | Played start to finish: a **102-year run** (about 2 hours) with no crash or freeze |
+| Frame rate | **60 FPS**, including big fights |
+| Movies, player and animal models, menus, sound, PC controls | Work in builds made by the launcher |
+| North American release (`NPUA80523`, PSN) | Supported, tested |
+| European release (`NPEA00275`, PSN) | Supported, tested (Italian, Survival) |
+| Japanese disc (`BCAS20219`) | Not supported |
+| Story mode, save and reload across sessions, local 2-player | Not checked yet |
+| Steam Deck / Proton | Not tested |
+
+![The game's Stats screen after the run: Max years survived 102](assets/stats-102-years.jpg)
 
 ## How it works
 
@@ -179,14 +203,17 @@ To rebuild from scratch, start `TokyoJungle.exe --rebuild` (from a command line 
 EBOOT.BIN ──RPCS3 + your .rap──► EBOOT.ELF
     │
     ├── PPU code ──ppu_lifter──► C++ (≈7,900 functions)  ┐
-    └── 18 SPU programs ──spu_lifter──► C                ├─► clang-cl ─► tokyojungle.exe
+    └── 18 SPU programs ──spu_lifter──► C                ├─► zig (clang) ─► tokyojungle.exe
                        ps3recomp runtime (HLE OS, RSX → D3D12, audio, input) ┘
 ```
 
-The game's PowerPC (PPU) and SPU code is translated to C/C++ and compiled into a native x86-64
-program; the PS3's operating system, graphics, sound and input are reimplemented by the
-[ps3recomp](https://github.com/sp00nznet/ps3recomp) runtime. More in
-[docs/ABOUT.md](docs/ABOUT.md).
+1. **Recompile.** The game's PowerPC (PPU) and SPU code is translated to C/C++.
+2. **Build.** That code is compiled into a native x86-64 program together with the
+   [ps3recomp](https://github.com/sp00nznet/ps3recomp) runtime, which reimplements the PS3's
+   operating system, graphics, sound and input.
+3. **Play.** The result is an ordinary Windows program that reads the game's data from your copy.
+
+More in [docs/ABOUT.md](docs/ABOUT.md).
 
 <details>
 <summary><b>What this fork adds to the build</b></summary>
@@ -232,15 +259,15 @@ newer ps3recomp tools and steps than the README listed. This fork scripts all of
 
 </details>
 
-<details>
-<summary><b>Manual build (for developers)</b></summary>
+## Building
 
-The steps the build runs, by hand. You need CMake, Ninja, LLVM (clang-cl), Visual Studio 2022
-Build Tools and Python 3.10+, plus the decrypted `EBOOT.ELF` and `PARAM.SFO` of your copy.
+The launcher's build ([Play it](#play-it)) is the normal way. These are the steps it runs, by hand.
+You need CMake, Ninja, LLVM (clang-cl), Visual Studio 2022 Build Tools and Python 3.10+, plus the
+decrypted `EBOOT.ELF` and `PARAM.SFO` of your copy.
 
 ```bash
 git clone https://github.com/sp00nznet/ps3recomp.git
-git clone <this repository> tokyojungle
+git clone https://github.com/sumeriangod/TokyoJungleRecomp.git tokyojungle
 cd ps3recomp && git checkout d7fff845aca42b5083791801a01d150f5f0ec18c
 git apply ../tokyojungle/patches/ps3recomp/ps3recomp-tokyojungle-2026-10-17.patch
 git apply ../tokyojungle/patches/ps3recomp/tj-build-fixes.patch
@@ -273,15 +300,22 @@ Tested game files (SHA-256 and the Redump disc they came from):
 [docs/GAME_INPUT_HASHES.md](docs/GAME_INPUT_HASHES.md).
 More: [docs/TESTING.md](docs/TESTING.md) (play-test log), [docs/HISTORY-2026-09.md](docs/HISTORY-2026-09.md).
 
-</details>
+## Repository layout
 
-| Region | ID | Format | Supported |
-|--------|----|--------|-----------|
-| NA (Digital) | NPUA80523 | PSN | **Yes (tested)** |
-| EU (Digital) | NPEA00275 | PSN | **Yes (tested: Italian, Survival)** |
-| JP (Disc) | BCAS20219 | Blu-ray | No |
+| Path | Contents |
+|---|---|
+| `src/` | the game-specific runtime code: entry point, HLE glue, overrides, the save transactions |
+| `scripts/` | the recompile steps, the full build (`tj_build_all.ps1`) and the release zip (`make_release.ps1`) |
+| `patches/ps3recomp/` | this port's changes to ps3recomp, applied in order by the build |
+| `tools/launcher/` | the launcher (`TokyoJungle.exe`) |
+| `third_party/` | libraries with their own licenses (SMAA) |
+| `tests/` | native tests and analysis scripts |
+| `docs/`, `assets/` | documentation, game file hashes, screenshots and the icon |
 
-## Credits and legal
+Never commit game files or anything made from them: the decrypted EBOOT, `tj.edat`, the `.rap`,
+`generated/` or a built `engine` folder.
+
+## Credits
 
 - **Original port and ps3recomp:** [sp00nznet](https://github.com/sp00nznet).
 - **Renderer, 60 FPS and 2K, pacing, stability and controls** (August–October 2026), play-tested
@@ -289,18 +323,34 @@ More: [docs/TESTING.md](docs/TESTING.md) (play-test log), [docs/HISTORY-2026-09.
 - **Automatic build, launcher and build fixes:** [Silvio Diaz](https://github.com/SilvioDiaz).
 - **Save transactions** (a failed save keeps the previous one; `src/tj_savedata_transaction.cpp`,
   `docs/SAVEDATA-TRANSACTIONS.md`): [MatyMeatBoy](https://github.com/MatyMeatBoy).
-- **This fork** (European release and languages, new launcher, 4K, FPS counter):
-  [sumeriangod](https://github.com/sumeriangod).
+- **This fork** (European release and languages, new launcher, 4K, FPS counter, in-game options,
+  SMAA): [sumeriangod](https://github.com/sumeriangod).
 - Movies are decoded with [FFmpeg](https://ffmpeg.org); decryption uses [RPCS3](https://rpcs3.net).
   Neither is included in this repository.
 - Anti-aliasing: [SMAA](https://github.com/iryoku/smaa) by Jorge Jimenez, Jose I. Echevarria,
-  Belen Masia, Fernando Navarro and Diego Gutierrez (MIT, `third_party/smaa/LICENSE.txt`).
+  Belen Masia, Fernando Navarro and Diego Gutierrez.
 
-The code here is MIT licensed ([LICENSE](LICENSE)). **No game data is included, and none must be
-shared:** every player builds from their own legally owned copy. Don't upload the built `engine`
-folder, `EBOOT.ELF` or anything in `generated/`; they are made from the game.
-**Tokyo Jungle** is a trademark of Sony Interactive Entertainment. This project is not affiliated
-with Sony, Japan Studio or Crispy's.
+## Legal
+
+This is an unofficial fan project, not affiliated with or endorsed by Sony, Japan Studio or
+Crispy's. **Tokyo Jungle** is a trademark of Sony Interactive Entertainment. **No game data is
+included, and none must be shared:** every player builds from their own legally owned copy. Don't
+upload the built `engine` folder, `EBOOT.ELF` or anything in `generated/`; they are made from the
+game.
+
+## License
+
+Tokyo Jungle Recomp is licensed under the [MIT License](LICENSE).
+
+It builds on code under other licenses, which keep their own terms:
+
+- [ps3recomp](https://github.com/sp00nznet/ps3recomp) (MIT), which the build takes at a pinned commit
+  and patches with `patches/ps3recomp/`
+- [SMAA](https://github.com/iryoku/smaa) (MIT, `third_party/smaa/LICENSE.txt`)
+
+The release zip lists the tools it ships with their licenses in `THIRD-PARTY.txt`. The license
+covers this project's own code only. It grants no rights to Sony's game, code or assets, or to
+anything generated from your copy.
 
 <div align="center">
 
