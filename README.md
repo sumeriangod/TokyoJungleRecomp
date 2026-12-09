@@ -192,7 +192,7 @@ To rebuild from scratch, start `TokyoJungle.exe --rebuild` (from a command line 
 | Frame rate | **60 FPS**, including big fights |
 | Movies, player and animal models, menus, sound, PC controls | Work in builds made by the launcher |
 | North American release (`NPUA80523`, PSN) | Supported, tested |
-| European release (`NPEA00275`, PSN) | Supported, tested (Italian, Survival) |
+| European release (`NPEA00275`, PSN) | Supported, tested |
 | Japanese disc (`BCAS20219`) | Not supported |
 | Story mode, save and reload across sessions, local 2-player | Not checked yet |
 | Steam Deck / Proton | Not tested |
