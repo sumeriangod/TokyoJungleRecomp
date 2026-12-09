@@ -1,0 +1,484 @@
+diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
+index 2bbc5b0..11f7779 100644
+--- a/libs/video/rsx_d3d12_backend.c
++++ b/libs/video/rsx_d3d12_backend.c
+@@ -21956,14 +21956,433 @@ static int tj_option_save(const char* key, int value)
+     return file && *file && WritePrivateProfileStringA("game", key, v, file);
+ }
+ 
+-/* Host FXAA present pass on/off; without its pipeline (TJ_HOST_AA=0) it is "not available". */
+-static volatile LONG s_tj_fxaa_on = 1;
+-static int tj_fxaa_get(void) { return s_tj_fxaa_on && s_d3d.pipeline_state_aa; }
+-static int tj_fxaa_set(int on)
++/* ---------------------------------------------------------------------------
++ * SMAA 1x (tokyojungle's third_party/smaa, MIT, Jimenez et al.), the Options
++ * page's third Smoothing choice. Three passes over the display surface the
++ * FXAA pass reads: luma edges -> blending weights (area/search tables) ->
++ * neighbourhood blending into the back buffer. Built on first use; without
++ * TJ_SMAA or after a setup failure the present falls back to FXAA.
++ * render_frame drains the GPU on entry, so views and targets are free to
++ * rewrite or replace here.
++ * -----------------------------------------------------------------------*/
++#ifdef TJ_SMAA
++#include "tj_smaa_hlsl.h"          /* tj_smaa_hlsl[]: SMAA.hlsl, written by tokyojungle's CMakeLists.txt */
++#include "Textures/AreaTex.h"
++#include "Textures/SearchTex.h"
++
++#define TJ_SMAA_AREA_PITCH   512u  /* upload rows: multiples of 256 bytes */
++#define TJ_SMAA_SEARCH_PITCH 256u
++#define TJ_SMAA_SEARCH_AT    (TJ_SMAA_AREA_PITCH * AREATEX_HEIGHT)  /* 512-aligned */
++_Static_assert(AREATEX_PITCH <= TJ_SMAA_AREA_PITCH && SEARCHTEX_PITCH <= TJ_SMAA_SEARCH_PITCH,
++               "SMAA table rows must fit the upload pitch");
++
++static struct {
++    ID3D12RootSignature*  root;
++    ID3D12PipelineState*  pso[3];          /* edges, weights, blending */
++    ID3D12Resource*       area, *search, *upload;
++    ID3D12Resource*       target[2];       /* edges, weights: source-sized, shader-readable between frames */
++    ID3D12DescriptorHeap* srv;             /* 9 views per swap buffer */
++    ID3D12DescriptorHeap* rtv;             /* edges, weights */
++    u32 w, h;
++    int tables_ready, failed;
++} s_smaa;
++
++static int d3d12_smaa_possible(void) { return !s_smaa.failed; }
++
++static void d3d12_smaa_release_targets(void)
++{
++    for (int i = 0; i < 2; i++)
++        if (s_smaa.target[i]) { s_smaa.target[i]->lpVtbl->Release(s_smaa.target[i]); s_smaa.target[i] = NULL; }
++    s_smaa.w = s_smaa.h = 0;
++}
++
++static void d3d12_smaa_release(void)
++{
++    d3d12_smaa_release_targets();
++    IUnknown** objs[] = {(IUnknown**)&s_smaa.root, (IUnknown**)&s_smaa.pso[0], (IUnknown**)&s_smaa.pso[1],
++                         (IUnknown**)&s_smaa.pso[2], (IUnknown**)&s_smaa.area, (IUnknown**)&s_smaa.search,
++                         (IUnknown**)&s_smaa.upload, (IUnknown**)&s_smaa.srv, (IUnknown**)&s_smaa.rtv};
++    for (size_t i = 0; i < sizeof objs / sizeof objs[0]; i++)
++        if (*objs[i]) { (*objs[i])->lpVtbl->Release(*objs[i]); *objs[i] = NULL; }
++}
++
++static ID3D12Resource* d3d12_smaa_texture(u32 w, u32 h, DXGI_FORMAT fmt, int render_target,
++                                          D3D12_RESOURCE_STATES state)
++{
++    D3D12_HEAP_PROPERTIES hp = {0}; hp.Type = D3D12_HEAP_TYPE_DEFAULT;
++    D3D12_RESOURCE_DESC td = {0};
++    td.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
++    td.Width = w; td.Height = h; td.DepthOrArraySize = 1; td.MipLevels = 1;
++    td.Format = fmt; td.SampleDesc.Count = 1;
++    td.Flags = render_target ? D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET : D3D12_RESOURCE_FLAG_NONE;
++    D3D12_CLEAR_VALUE cv = {0}; cv.Format = fmt;   /* cleared to zero every frame */
++    ID3D12Resource* r = NULL;
++    if (FAILED(s_d3d.device->lpVtbl->CreateCommittedResource(s_d3d.device, &hp, D3D12_HEAP_FLAG_NONE, &td,
++            state, render_target ? &cv : NULL, &IID_ID3D12Resource, (void**)&r)))
++        r = NULL;
++    return r;
++}
++
++static ID3DBlob* d3d12_smaa_compile(const char* src, size_t len, const char* entry)
++{
++    ID3DBlob *code = NULL, *err = NULL;
++    const char* target = strstr(entry, "_ps") ? "ps_5_0" : "vs_5_0";
++    HRESULT hr = tj_shader_compile_cached(src, len, "tj_smaa", entry, target, 0, 0, &code, &err, NULL);
++    if (FAILED(hr))
++        fprintf(stderr, "[tj-smaa] %s compile failed: %s\n", entry,
++                err ? (const char*)err->lpVtbl->GetBufferPointer(err) : "?");
++    if (err) err->lpVtbl->Release(err);
++    if (FAILED(hr) && code) { code->lpVtbl->Release(code); code = NULL; }
++    return code;
++}
++
++static ID3D12PipelineState* d3d12_smaa_pso(ID3DBlob* vs, ID3DBlob* ps, DXGI_FORMAT fmt)
++{
++    D3D12_GRAPHICS_PIPELINE_STATE_DESC pd = {0};
++    pd.pRootSignature = s_smaa.root;
++    pd.VS.pShaderBytecode = vs->lpVtbl->GetBufferPointer(vs);
++    pd.VS.BytecodeLength  = vs->lpVtbl->GetBufferSize(vs);
++    pd.PS.pShaderBytecode = ps->lpVtbl->GetBufferPointer(ps);
++    pd.PS.BytecodeLength  = ps->lpVtbl->GetBufferSize(ps);
++    pd.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
++    pd.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
++    pd.RasterizerState.DepthClipEnable = TRUE;
++    pd.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
++    pd.SampleMask = UINT_MAX;
++    pd.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
++    pd.NumRenderTargets = 1;
++    pd.RTVFormats[0] = fmt;
++    pd.DSVFormat = DXGI_FORMAT_UNKNOWN;
++    pd.SampleDesc.Count = 1;
++    ID3D12PipelineState* pso = NULL;
++    if (FAILED(s_d3d.device->lpVtbl->CreateGraphicsPipelineState(
++            s_d3d.device, &pd, &IID_ID3D12PipelineState, (void**)&pso)))
++        pso = NULL;
++    return pso;
++}
++
++/* Root signature, the three pipelines, the two tables (copied on the first
++ * draw) and the descriptor heaps. All or nothing; a failure is final. */
++static int d3d12_smaa_ensure(void)
++{
++    if (s_smaa.pso[2]) return 1;
++    if (s_smaa.failed) return 0;
++    s_smaa.failed = 1;   /* cleared once everything below exists */
++    if (!host_aa_enabled()) return 0;   /* the guest's MLAA is on */
++
++    /* b0: SMAA_RT_METRICS; t0..t2 per pass; s0 linear, s1 point (clamp). */
++    D3D12_DESCRIPTOR_RANGE range = {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 0, 0,
++                                    D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND};
++    D3D12_ROOT_PARAMETER rp[2] = {0};
++    rp[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
++    rp[0].Constants.Num32BitValues = 4;
++    rp[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
++    rp[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
++    rp[1].DescriptorTable.NumDescriptorRanges = 1;
++    rp[1].DescriptorTable.pDescriptorRanges = &range;
++    rp[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
++    D3D12_STATIC_SAMPLER_DESC ss[2] = {{0}};
++    for (int i = 0; i < 2; i++) {
++        ss[i].Filter = i ? D3D12_FILTER_MIN_MAG_MIP_POINT : D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT;
++        ss[i].AddressU = ss[i].AddressV = ss[i].AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
++        ss[i].MaxLOD = D3D12_FLOAT32_MAX;
++        ss[i].ShaderRegister = (UINT)i;
++        ss[i].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
++    }
++    D3D12_ROOT_SIGNATURE_DESC rd = {2, rp, 2, ss, D3D12_ROOT_SIGNATURE_FLAG_NONE};
++    ID3DBlob *sig = NULL, *err = NULL;
++    HRESULT hr = D3D12SerializeRootSignature(&rd, D3D_ROOT_SIGNATURE_VERSION_1, &sig, &err);
++    if (SUCCEEDED(hr))
++        hr = s_d3d.device->lpVtbl->CreateRootSignature(s_d3d.device, 0, sig->lpVtbl->GetBufferPointer(sig),
++                sig->lpVtbl->GetBufferSize(sig), &IID_ID3D12RootSignature, (void**)&s_smaa.root);
++    if (sig) sig->lpVtbl->Release(sig);
++    if (err) err->lpVtbl->Release(err);
++    int ok = SUCCEEDED(hr);
++
++    /* SMAA.hlsl between our porting macros and our entry points. */
++    static const char pre[] =
++        "cbuffer M : register(b0) { float4 tj_rt_metrics; };\n"
++        "#define SMAA_RT_METRICS tj_rt_metrics\n"
++        "#define SMAA_PRESET_HIGH\n"
++        "#define SMAA_CUSTOM_SL\n"
++        "SamplerState LinearSampler : register(s0);\n"
++        "SamplerState PointSampler : register(s1);\n"
++        "#define SMAATexture2D(tex) Texture2D tex\n"
++        "#define SMAATexturePass2D(tex) tex\n"
++        "#define SMAASampleLevelZero(tex, coord) tex.SampleLevel(LinearSampler, coord, 0)\n"
++        "#define SMAASampleLevelZeroPoint(tex, coord) tex.SampleLevel(PointSampler, coord, 0)\n"
++        "#define SMAASampleLevelZeroOffset(tex, coord, offset) tex.SampleLevel(LinearSampler, coord, 0, offset)\n"
++        "#define SMAASample(tex, coord) tex.Sample(LinearSampler, coord)\n"
++        "#define SMAASamplePoint(tex, coord) tex.Sample(PointSampler, coord)\n"
++        "#define SMAASampleOffset(tex, coord, offset) tex.Sample(LinearSampler, coord, offset)\n"
++        "#define SMAA_FLATTEN [flatten]\n"
++        "#define SMAA_BRANCH [branch]\n"
++        "#line 1 \"SMAA.hlsl\"\n";
++    static const char post[] =
++        "\n#line 1 \"tj_smaa\"\n"
++        "Texture2D tex0 : register(t0); Texture2D tex1 : register(t1); Texture2D tex2 : register(t2);\n"
++        "float2 tj_tri(uint id, out float4 pos) { float2 uv = float2((id << 1) & 2, id & 2);\n"
++        "  pos = float4(uv * float2(2, -2) + float2(-1, 1), 0, 1); return uv; }\n"
++        "struct TjE { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; float4 o[3] : TEXCOORD1; };\n"
++        "TjE edges_vs(uint id : SV_VertexID) { TjE v; v.uv = tj_tri(id, v.pos); SMAAEdgeDetectionVS(v.uv, v.o); return v; }\n"
++        "float4 edges_ps(TjE v) : SV_TARGET { return float4(SMAALumaEdgeDetectionPS(v.uv, v.o, tex0), 0, 0); }\n"
++        "struct TjW { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; float2 pix : TEXCOORD1; float4 o[3] : TEXCOORD2; };\n"
++        "TjW weights_vs(uint id : SV_VertexID) { TjW v; v.uv = tj_tri(id, v.pos);\n"
++        "  SMAABlendingWeightCalculationVS(v.uv, v.pix, v.o); return v; }\n"
++        "float4 weights_ps(TjW v) : SV_TARGET {\n"
++        "  return SMAABlendingWeightCalculationPS(v.uv, v.pix, v.o, tex0, tex1, tex2, float4(0, 0, 0, 0)); }\n"
++        "struct TjB { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; float4 o : TEXCOORD1; };\n"
++        "TjB blend_vs(uint id : SV_VertexID) { TjB v; v.uv = tj_tri(id, v.pos); SMAANeighborhoodBlendingVS(v.uv, v.o); return v; }\n"
++        "float4 blend_ps(TjB v) : SV_TARGET { return float4(SMAANeighborhoodBlendingPS(v.uv, v.o, tex0, tex1).rgb, 1); }\n";
++    const size_t n_pre = sizeof pre - 1, n_smaa = sizeof tj_smaa_hlsl - 1, n_post = sizeof post - 1;
++    char* src = ok ? (char*)malloc(n_pre + n_smaa + n_post) : NULL;
++    ok = src != NULL;
++    static const char* const entry[6] = {"edges_vs", "edges_ps", "weights_vs", "weights_ps", "blend_vs", "blend_ps"};
++    ID3DBlob* blob[6] = {0};
++    if (ok) {
++        memcpy(src, pre, n_pre);
++        memcpy(src + n_pre, tj_smaa_hlsl, n_smaa);
++        memcpy(src + n_pre + n_smaa, post, n_post);
++        for (int i = 0; ok && i < 6; i++)
++            ok = (blob[i] = d3d12_smaa_compile(src, n_pre + n_smaa + n_post, entry[i])) != NULL;
++    }
++    free(src);
++    static const DXGI_FORMAT fmt[3] = {DXGI_FORMAT_R8G8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM,
++                                       DXGI_FORMAT_R8G8B8A8_UNORM};
++    for (int i = 0; ok && i < 3; i++)
++        ok = (s_smaa.pso[i] = d3d12_smaa_pso(blob[2 * i], blob[2 * i + 1], fmt[i])) != NULL;
++    for (int i = 0; i < 6; i++)
++        if (blob[i]) blob[i]->lpVtbl->Release(blob[i]);
++
++    /* The tables, staged now and copied by the first draw. */
++    if (ok) {
++        s_smaa.area = d3d12_smaa_texture(AREATEX_WIDTH, AREATEX_HEIGHT, DXGI_FORMAT_R8G8_UNORM, 0,
++                                         D3D12_RESOURCE_STATE_COPY_DEST);
++        s_smaa.search = d3d12_smaa_texture(SEARCHTEX_WIDTH, SEARCHTEX_HEIGHT, DXGI_FORMAT_R8_UNORM, 0,
++                                           D3D12_RESOURCE_STATE_COPY_DEST);
++        D3D12_HEAP_PROPERTIES hu = {0}; hu.Type = D3D12_HEAP_TYPE_UPLOAD;
++        D3D12_RESOURCE_DESC bd = {0};
++        bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
++        bd.Width = TJ_SMAA_SEARCH_AT + TJ_SMAA_SEARCH_PITCH * SEARCHTEX_HEIGHT;
++        bd.Height = 1; bd.DepthOrArraySize = 1; bd.MipLevels = 1; bd.SampleDesc.Count = 1;
++        bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
++        if (FAILED(s_d3d.device->lpVtbl->CreateCommittedResource(s_d3d.device, &hu, D3D12_HEAP_FLAG_NONE, &bd,
++                D3D12_RESOURCE_STATE_GENERIC_READ, NULL, &IID_ID3D12Resource, (void**)&s_smaa.upload)))
++            s_smaa.upload = NULL;
++        unsigned char* m = NULL;
++        D3D12_RANGE nr = {0, 0};
++        ok = s_smaa.area && s_smaa.search && s_smaa.upload &&
++             SUCCEEDED(s_smaa.upload->lpVtbl->Map(s_smaa.upload, 0, &nr, (void**)&m)) && m;
++        if (ok) {
++            for (u32 y = 0; y < AREATEX_HEIGHT; y++)
++                memcpy(m + y * TJ_SMAA_AREA_PITCH, areaTexBytes + y * AREATEX_PITCH, AREATEX_PITCH);
++            for (u32 y = 0; y < SEARCHTEX_HEIGHT; y++)
++                memcpy(m + TJ_SMAA_SEARCH_AT + y * TJ_SMAA_SEARCH_PITCH, searchTexBytes + y * SEARCHTEX_PITCH,
++                       SEARCHTEX_PITCH);
++            s_smaa.upload->lpVtbl->Unmap(s_smaa.upload, 0, NULL);
++        }
++    }
++    if (ok) {
++        D3D12_DESCRIPTOR_HEAP_DESC hd = {0};
++        hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
++        hd.NumDescriptors = 9 * s_d3d.swap_buffer_count;
++        hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
++        ok = SUCCEEDED(s_d3d.device->lpVtbl->CreateDescriptorHeap(
++                 s_d3d.device, &hd, &IID_ID3D12DescriptorHeap, (void**)&s_smaa.srv));
++        hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
++        hd.NumDescriptors = 2;
++        hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
++        ok = ok && SUCCEEDED(s_d3d.device->lpVtbl->CreateDescriptorHeap(
++                       s_d3d.device, &hd, &IID_ID3D12DescriptorHeap, (void**)&s_smaa.rtv));
++    }
++    if (!ok) {
++        d3d12_smaa_release();
++        fprintf(stderr, "[tj-smaa] UNAVAILABLE (D3D12 setup failed): FXAA instead\n");
++        return 0;
++    }
++    s_smaa.tables_ready = 0;
++    s_smaa.failed = 0;
++    fprintf(stderr, "[tj-smaa] ready\n");
++    return 1;
++}
++
++/* Edges and weights the size of the source surface, kept shader-readable. */
++static int d3d12_smaa_targets(u32 w, u32 h)
++{
++    if (s_smaa.target[1] && s_smaa.w == w && s_smaa.h == h) return 1;
++    d3d12_smaa_release_targets();
++    s_smaa.target[0] = d3d12_smaa_texture(w, h, DXGI_FORMAT_R8G8_UNORM, 1, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
++    s_smaa.target[1] = d3d12_smaa_texture(w, h, DXGI_FORMAT_R8G8B8A8_UNORM, 1, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
++    if (!s_smaa.target[0] || !s_smaa.target[1]) {
++        d3d12_smaa_release_targets();
++        return 0;
++    }
++    D3D12_CPU_DESCRIPTOR_HANDLE rtv;
++    s_smaa.rtv->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_smaa.rtv, &rtv);
++    for (int i = 0; i < 2; i++) {
++        s_d3d.device->lpVtbl->CreateRenderTargetView(s_d3d.device, s_smaa.target[i], NULL, rtv);
++        rtv.ptr += s_d3d.rtv_descriptor_size;
++    }
++    s_smaa.w = w; s_smaa.h = h;
++    return 1;
++}
++
++static void d3d12_smaa_view(ID3D12Resource* r, DXGI_FORMAT fmt, D3D12_CPU_DESCRIPTOR_HANDLE h)
++{
++    D3D12_SHADER_RESOURCE_VIEW_DESC sv = {0};
++    sv.Format = fmt;
++    sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
++    sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
++    sv.Texture2D.MipLevels = 1;
++    s_d3d.device->lpVtbl->CreateShaderResourceView(s_d3d.device, r, &sv, h);
++}
++
++static void d3d12_smaa_transition(ID3D12Resource* r, D3D12_RESOURCE_STATES from, D3D12_RESOURCE_STATES to)
++{
++    D3D12_RESOURCE_BARRIER b = {0};
++    b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
++    b.Transition.pResource = r;
++    b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
++    b.Transition.StateBefore = from;
++    b.Transition.StateAfter = to;
++    d3d12_owned_barriers(1, &b);
++}
++
++/* SMAA from display surface ds into back buffer fi (*bb describes it, in
++ * state *bb_state). Returns 0 without recording anything when unavailable. */
++static int d3d12_smaa_draw(u32 fi, int ds, D3D12_RESOURCE_BARRIER* bb, D3D12_RESOURCE_STATES* bb_state,
++                           u32 out_w, u32 out_h)
++{
++    if (!d3d12_smaa_ensure()) return 0;
++    ID3D12Resource* src = s_d3d.display_surface[ds].res;
++    D3D12_RESOURCE_DESC sd = {0};
++    src->lpVtbl->GetDesc(src, &sd);
++    if (!d3d12_smaa_targets((u32)sd.Width, sd.Height)) {
++        s_smaa.failed = 1;
++        d3d12_smaa_release();
++        fprintf(stderr, "[tj-smaa] UNAVAILABLE (no %ux%u targets): FXAA instead\n", (unsigned)sd.Width, sd.Height);
++        return 0;
++    }
++    ID3D12GraphicsCommandList* cl = s_d3d.cmd_list;
++    if (!s_smaa.tables_ready) {
++        D3D12_TEXTURE_COPY_LOCATION dst = {0}, from = {0};
++        dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
++        from.pResource = s_smaa.upload;
++        from.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
++        from.PlacedFootprint.Footprint.Depth = 1;
++        dst.pResource = s_smaa.area;
++        from.PlacedFootprint.Footprint.Format = DXGI_FORMAT_R8G8_UNORM;
++        from.PlacedFootprint.Footprint.Width = AREATEX_WIDTH;
++        from.PlacedFootprint.Footprint.Height = AREATEX_HEIGHT;
++        from.PlacedFootprint.Footprint.RowPitch = TJ_SMAA_AREA_PITCH;
++        d3d12_owned_copy_texture(&dst, 0, 0, 0, &from, NULL);
++        dst.pResource = s_smaa.search;
++        from.PlacedFootprint.Offset = TJ_SMAA_SEARCH_AT;
++        from.PlacedFootprint.Footprint.Format = DXGI_FORMAT_R8_UNORM;
++        from.PlacedFootprint.Footprint.Width = SEARCHTEX_WIDTH;
++        from.PlacedFootprint.Footprint.Height = SEARCHTEX_HEIGHT;
++        from.PlacedFootprint.Footprint.RowPitch = TJ_SMAA_SEARCH_PITCH;
++        d3d12_owned_copy_texture(&dst, 0, 0, 0, &from, NULL);
++        d3d12_smaa_transition(s_smaa.area, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
++        d3d12_smaa_transition(s_smaa.search, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
++        s_smaa.tables_ready = 1;
++    } else if (s_smaa.upload) {   /* the copy ran last frame */
++        s_smaa.upload->lpVtbl->Release(s_smaa.upload);
++        s_smaa.upload = NULL;
++    }
++
++    /* This frame's tables: [colour, area, search] [edges, area, search] [colour, weights, search]. */
++    ID3D12Resource* const res[9] = {src, s_smaa.area, s_smaa.search, s_smaa.target[0], s_smaa.area,
++                                    s_smaa.search, src, s_smaa.target[1], s_smaa.search};
++    static const DXGI_FORMAT view_fmt[9] = {
++        DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8_UNORM, DXGI_FORMAT_R8_UNORM,
++        DXGI_FORMAT_R8G8_UNORM, DXGI_FORMAT_R8G8_UNORM, DXGI_FORMAT_R8_UNORM,
++        DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8_UNORM};
++    D3D12_CPU_DESCRIPTOR_HANDLE cpu;
++    D3D12_GPU_DESCRIPTOR_HANDLE gpu;
++    s_smaa.srv->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_smaa.srv, &cpu);
++    s_smaa.srv->lpVtbl->GetGPUDescriptorHandleForHeapStart(s_smaa.srv, &gpu);
++    cpu.ptr += (SIZE_T)fi * 9 * s_d3d.srv_inc;
++    gpu.ptr += (UINT64)fi * 9 * s_d3d.srv_inc;
++    for (int i = 0; i < 9; i++) {
++        d3d12_smaa_view(res[i], view_fmt[i], cpu);
++        cpu.ptr += s_d3d.srv_inc;
++    }
++    display_surface_transition(ds, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
++
++    const float metrics[4] = {1.0f / (float)s_smaa.w, 1.0f / (float)s_smaa.h, (float)s_smaa.w, (float)s_smaa.h};
++    static const float zero[4] = {0, 0, 0, 0};
++    d3d12_owned_root(s_smaa.root);
++    ID3D12DescriptorHeap* heaps[] = {s_smaa.srv};
++    cl->lpVtbl->SetDescriptorHeaps(cl, 1, heaps);
++    cl->lpVtbl->SetGraphicsRoot32BitConstants(cl, 0, 4, metrics, 0);
++    cl->lpVtbl->IASetPrimitiveTopology(cl, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
++    D3D12_VIEWPORT vp = {0, 0, (float)s_smaa.w, (float)s_smaa.h, 0.0f, 1.0f};
++    D3D12_RECT sc = {0, 0, (LONG)s_smaa.w, (LONG)s_smaa.h};
++    cl->lpVtbl->RSSetViewports(cl, 1, &vp);
++    cl->lpVtbl->RSSetScissorRects(cl, 1, &sc);
++    D3D12_CPU_DESCRIPTOR_HANDLE rtv;
++    s_smaa.rtv->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_smaa.rtv, &rtv);
++    for (int p = 0; p < 2; p++) {   /* edges (they discard flat pixels: cleared first), then weights */
++        d3d12_smaa_transition(s_smaa.target[p], D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
++                              D3D12_RESOURCE_STATE_RENDER_TARGET);
++        cl->lpVtbl->OMSetRenderTargets(cl, 1, &rtv, FALSE, NULL);
++        cl->lpVtbl->ClearRenderTargetView(cl, rtv, zero, 0, NULL);
++        D3D12_GPU_DESCRIPTOR_HANDLE table = gpu;
++        table.ptr += (UINT64)p * 3 * s_d3d.srv_inc;
++        cl->lpVtbl->SetGraphicsRootDescriptorTable(cl, 1, table);
++        d3d12_owned_pso(s_smaa.pso[p]);
++        cl->lpVtbl->DrawInstanced(cl, 3, 1, 0, 0);
++        d3d12_smaa_transition(s_smaa.target[p], D3D12_RESOURCE_STATE_RENDER_TARGET,
++                              D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
++        rtv.ptr += s_d3d.rtv_descriptor_size;
++    }
++
++    if (*bb_state != D3D12_RESOURCE_STATE_RENDER_TARGET) {
++        bb->Transition.StateBefore = *bb_state;
++        bb->Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
++        d3d12_owned_barriers(1, bb);
++        *bb_state = D3D12_RESOURCE_STATE_RENDER_TARGET;
++    }
++    s_d3d.rtv_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_d3d.rtv_heap, &rtv);
++    rtv.ptr += fi * s_d3d.rtv_descriptor_size;
++    cl->lpVtbl->OMSetRenderTargets(cl, 1, &rtv, FALSE, NULL);
++    vp.Width = (float)out_w; vp.Height = (float)out_h;
++    sc.right = (LONG)out_w; sc.bottom = (LONG)out_h;
++    cl->lpVtbl->RSSetViewports(cl, 1, &vp);
++    cl->lpVtbl->RSSetScissorRects(cl, 1, &sc);
++    gpu.ptr += (UINT64)6 * s_d3d.srv_inc;
++    cl->lpVtbl->SetGraphicsRootDescriptorTable(cl, 1, gpu);
++    d3d12_owned_pso(s_smaa.pso[2]);
++    cl->lpVtbl->DrawInstanced(cl, 3, 1, 0, 0);
++    static int logged;
++    if (!logged) { logged = 1; fprintf(stderr, "[tj-smaa] first SMAA present pass recorded (%ux%u)\n", s_smaa.w, s_smaa.h); }
++    return 1;
++}
++#else
++static int d3d12_smaa_possible(void) { return 0; }
++static int d3d12_smaa_draw(u32 fi, int ds, D3D12_RESOURCE_BARRIER* bb, D3D12_RESOURCE_STATES* bb_state,
++                           u32 out_w, u32 out_h)
++{
++    (void)fi; (void)ds; (void)bb; (void)bb_state; (void)out_w; (void)out_h;
++    return 0;
++}
++#endif
++
++/* Smoothing: 0 off, 1 FXAA, 2 SMAA (FXAA stands in when SMAA cannot run).
++ * Without the FXAA pipeline (TJ_HOST_AA=0) the whole choice is "not available". */
++static volatile LONG s_tj_aa_mode = 2;
++static const char* const s_tj_aa_values[] = {"Off", "FXAA", "SMAA"};
++static int tj_aa_get(void)
++{
++    if (!s_d3d.pipeline_state_aa) return 0;
++    return s_tj_aa_mode == 2 && !d3d12_smaa_possible() ? 1 : (int)s_tj_aa_mode;
++}
++static int tj_aa_set(int mode)
+ {
+-    if (!s_d3d.pipeline_state_aa) return -1;
+-    InterlockedExchange(&s_tj_fxaa_on, on ? 1 : 0);
+-    return tj_option_save("fxaa", on != 0);
++    if (!s_d3d.pipeline_state_aa || (mode == 2 && !d3d12_smaa_possible())) return -1;
++    InterlockedExchange(&s_tj_aa_mode, mode);
++    return tj_option_save("smoothing", mode);
+ }
+ static int tj_prompts_set(int on) { cellPad_prompts_set(on); return tj_option_save("key_prompts", on != 0); }
+ static int tj_rumble_set(int on) { cellPad_rumble_set(on); return tj_option_save("vibration", on != 0); }
+@@ -21979,16 +22398,17 @@ static void d3d12_options_register(void)
+     registered = 1;
+     const char* v = getenv("TJ_SHOW_FPS");
+     s_tj_fps_on = v && v[0] == '1' && !v[1];
+-    s_tj_fxaa_on = tj_option_load("fxaa", 1) != 0;
++    const int aa = tj_option_load("smoothing", 2);
++    s_tj_aa_mode = aa >= 0 && aa <= 2 ? aa : 2;
+     if (!getenv("TJ_PROMPTS")) cellPad_prompts_set(tj_option_load("key_prompts", 1));  /* env wins (tests) */
+     cellPad_rumble_set(tj_option_load("vibration", 1));
+     cellAudio_set_volume_percent(tj_option_load("volume", 100));
+-    fprintf(stderr, "[tj-options] fxaa=%d key_prompts=%d vibration=%d volume=%d\n", (int)s_tj_fxaa_on,
++    fprintf(stderr, "[tj-options] smoothing=%d key_prompts=%d vibration=%d volume=%d\n", (int)s_tj_aa_mode,
+             cellPad_prompts_get(), cellPad_rumble_get(), cellAudio_volume_percent());
+     cellPad_overlay_register_option("FPS counter", "Frames per second in the top-left corner.",
+                                     s_tj_fps_values, 2, tj_fps_get, tj_fps_set);
+-    cellPad_overlay_register_option("Smoothing (FXAA)", "Softens jagged edges. Off is sharper.",
+-                                    s_tj_fps_values, 2, tj_fxaa_get, tj_fxaa_set);
++    cellPad_overlay_register_option("Smoothing", "Softens jagged edges. SMAA keeps more detail than FXAA.",
++                                    s_tj_aa_values, 3, tj_aa_get, tj_aa_set);
+     cellPad_overlay_register_option("Keyboard prompts",
+                                     "With keyboard and mouse, the game shows your keys instead of PS3 buttons.",
+                                     s_tj_fps_values, 2, cellPad_prompts_get, tj_prompts_set);
+@@ -24793,9 +25213,13 @@ static void render_frame(u32 selected_buffer_id, u32 selected_display_raw,
+         D3D12_RESOURCE_STATES before_present = backbuffer_after_history;
+         /* Host FXAA: after history/capture took the un-filtered copy, redraw
+          * the backbuffer from the same display surface through the AA pass.
+-         * Game-visible history stays un-AA'd. Skipped under prefix owners. */
+-        if (aa_source_ds >= 0 && s_d3d.pipeline_state_aa && s_d3d.aa_srv_heap &&
+-            s_tj_fxaa_on && !s_d3d.prefix_owner_active &&
++         * Game-visible history stays un-AA'd. Skipped under prefix owners.
++         * SMAA (Smoothing = 2) goes first; FXAA stands in when it cannot run. */
++        const int smaa_drawn = aa_source_ds >= 0 && s_tj_aa_mode == 2 &&
++            !s_d3d.prefix_owner_active && s_d3d.display_surface[aa_source_ds].res &&
++            d3d12_smaa_draw(fi, aa_source_ds, &barrier, &before_present, backbuffer_w, backbuffer_h);
++        if (!smaa_drawn && aa_source_ds >= 0 && s_d3d.pipeline_state_aa && s_d3d.aa_srv_heap &&
++            s_tj_aa_mode && !s_d3d.prefix_owner_active &&
+             s_d3d.display_surface[aa_source_ds].res) {
+             ID3D12Resource* src_res = s_d3d.display_surface[aa_source_ds].res;
+             D3D12_CPU_DESCRIPTOR_HANDLE aa_cpu;

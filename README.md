@@ -112,8 +112,8 @@ Keyboard, mouse buttons and Xbox-style controllers all work. Press **F2** in gam
 **Back + Start** on a controller) to change any key or button; changes save to
 `engine\controls.ini` and apply right away. Menus show your PC keys instead of PS3 buttons.
 
-**F1** opens the in-game Options: FPS counter, smoothing (FXAA), keyboard prompts, vibration and
-volume. Changes apply at once and are remembered (`launcher.ini`).
+**F1** opens the in-game Options: FPS counter, smoothing (off, FXAA or SMAA), keyboard prompts,
+vibration and volume. Changes apply at once and are remembered (`launcher.ini`).
 
 | Action | Keyboard | Controller |
 |--------|----------|------------|
@@ -202,6 +202,9 @@ newer ps3recomp tools and steps than the README listed. This fork scripts all of
 - In-game options: `patches/ps3recomp/tj-options.patch` puts Options on F1 and Controls on F2
   (F1 opens the options in the other recomps too) and adds smoothing (FXAA), keyboard prompts,
   vibration and master volume, kept in `launcher.ini` under `[game]`.
+- SMAA: `patches/ps3recomp/tj-smaa.patch` adds it as the third Smoothing choice (the default),
+  using the official SMAA in `third_party/smaa`; `CMakeLists.txt` turns `SMAA.hlsl` into a C array
+  for the renderer. If SMAA cannot start, the game falls back to FXAA.
 
 </details>
 
@@ -223,6 +226,7 @@ git apply ../tokyojungle/patches/ps3recomp/tj-fps-osd.patch
 git apply ../tokyojungle/patches/ps3recomp/tj-savedata-atomic.patch
 git apply ../tokyojungle/patches/ps3recomp/tj-zig.patch
 git apply ../tokyojungle/patches/ps3recomp/tj-options.patch
+git apply ../tokyojungle/patches/ps3recomp/tj-smaa.patch
 cd ../tokyojungle
 pip install -r requirements.txt
 cp /path/to/EBOOT.ELF /path/to/PARAM.SFO input/
@@ -265,6 +269,8 @@ More: [docs/TESTING.md](docs/TESTING.md) (play-test log), [docs/HISTORY-2026-09.
   [sumeriangod](https://github.com/sumeriangod).
 - Movies are decoded with [FFmpeg](https://ffmpeg.org); decryption uses [RPCS3](https://rpcs3.net).
   Neither is included in this repository.
+- Anti-aliasing: [SMAA](https://github.com/iryoku/smaa) by Jorge Jimenez, Jose I. Echevarria,
+  Belen Masia, Fernando Navarro and Diego Gutierrez (MIT, `third_party/smaa/LICENSE.txt`).
 
 The code here is MIT licensed ([LICENSE](LICENSE)). **No game data is included, and none must be
 shared:** every player builds from their own legally owned copy. Don't upload the built `engine`
