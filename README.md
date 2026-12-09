@@ -81,7 +81,7 @@ Then it opens a window before the game, with your copy's own `PIC1.PNG` art on t
 | **Resolution** | 1280×720 (the PS3's, lighter) · 2560×1440 (2K, sharper; on a 1080p screen it acts as supersampling) · 3840×2160 (4K, full screen; listed only on a monitor with at least 3840×2160 pixels) |
 | **Display** | Window · Full screen (any monitor) |
 | **Language** | The languages your copy has: English, French, Spanish, Portuguese (North America); English, French, German, Italian, Spanish, Dutch, Portuguese, Russian, Finnish, Swedish, Danish, Norwegian, Polish (Europe). Starts on your Windows language when the game has it. |
-| **Show the FPS counter** | Frames per second in the top-left corner. In the game, **F2** (Options) turns it on and off too; both places keep the same choice. |
+| **Show the FPS counter** | Frames per second in the top-left corner. In the game, **F1** (Options) turns it on and off too; both places keep the same choice. |
 | **Start the game directly next time** | Skips the window. Hold **Shift** while opening it to see the window again. |
 | **Saves** · **Logs** | Open the saves folder (`engine\savedata`) and the logs of the last session (`logs\`). |
 
@@ -108,9 +108,12 @@ Command line (handy for Steam shortcuts): `-play` uses the saved choice, `-2k` f
 
 ## Controls
 
-Keyboard, mouse buttons and Xbox-style controllers all work. Press **F1** in game (or
+Keyboard, mouse buttons and Xbox-style controllers all work. Press **F2** in game (or
 **Back + Start** on a controller) to change any key or button; changes save to
 `engine\controls.ini` and apply right away. Menus show your PC keys instead of PS3 buttons.
+
+**F1** opens the in-game Options: FPS counter, smoothing (FXAA), keyboard prompts, vibration and
+volume. Changes apply at once and are remembered (`launcher.ini`).
 
 | Action | Keyboard | Controller |
 |--------|----------|------------|
@@ -194,8 +197,11 @@ newer ps3recomp tools and steps than the README listed. This fork scripts all of
 - 4K: `patches/ps3recomp/tj-render-4k.patch` lets the renderer use 3x (3840×2160) when it plays full
   screen on a monitor with at least that many pixels, where no downscale is needed.
 - FPS counter: `patches/ps3recomp/tj-fps-osd.patch` draws it through the Controls screen's
-  overlay path and adds it to the in-game Options page (F2), which saves it to the launcher's
+  overlay path and adds it to the in-game Options page (F1), which saves it to the launcher's
   `launcher.ini` (`TJ_SHOW_FPS`, `TJ_OPTIONS_FILE`).
+- In-game options: `patches/ps3recomp/tj-options.patch` puts Options on F1 and Controls on F2
+  (F1 opens the options in the other recomps too) and adds smoothing (FXAA), keyboard prompts,
+  vibration and master volume, kept in `launcher.ini` under `[game]`.
 
 </details>
 
@@ -216,6 +222,7 @@ git apply ../tokyojungle/patches/ps3recomp/tj-render-4k.patch
 git apply ../tokyojungle/patches/ps3recomp/tj-fps-osd.patch
 git apply ../tokyojungle/patches/ps3recomp/tj-savedata-atomic.patch
 git apply ../tokyojungle/patches/ps3recomp/tj-zig.patch
+git apply ../tokyojungle/patches/ps3recomp/tj-options.patch
 cd ../tokyojungle
 pip install -r requirements.txt
 cp /path/to/EBOOT.ELF /path/to/PARAM.SFO input/

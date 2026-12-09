@@ -9,7 +9,7 @@ Add-Type -Namespace TjControls -Name Keys -MemberDefinition '[DllImport("user32.
 
 # Actions in file order (must match s_pad_acts in libs/input/cellPad.c): name, label, controller-bindable
 $actions = @(
-    # Labels say what each PS3 input does in Tokyo Jungle (same text as the in-game F1 screen).
+    # Labels say what each PS3 input does in Tokyo Jungle (same text as the in-game F2 screen).
     @('cross', 'Jump  (Cross)', $true), @('circle', 'Eat / mark / carry  (Circle)', $true),
     @('square', 'Claw attack  (Square)', $true), @('triangle', 'Pack: fight / decoy  (Triangle)', $true),
     @('l1', 'Creep  (L1)', $true), @('r1', 'Bite  (R1)', $true),
@@ -38,7 +38,7 @@ $vkNames = @{
 for ($c = 0x41; $c -le 0x5A; $c++) { $vkNames[$c] = [string][char]$c }
 for ($c = 0x30; $c -le 0x39; $c++) { $vkNames[$c] = [string][char]$c }
 for ($n = 0; $n -le 9; $n++) { $vkNames[0x60 + $n] = "Numpad$n" }
-# F1 (in-game Controls screen) and F2 are reserved; the game ignores them as bindings.
+# F2 (in-game Controls screen) and F1 (Options) are reserved; the game ignores them as bindings.
 for ($n = 3; $n -le 24; $n++) { $vkNames[0x70 + $n - 1] = "F$n" }
 $vkOrder = @($vkNames.Keys | Sort-Object)
 $mouseVk = @(0x01, 0x02, 0x04, 0x05, 0x06)

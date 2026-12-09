@@ -57,7 +57,7 @@ typedef struct {
     int scale;       /* 1: 1280x720, 2: 2560x1440, 3: 3840x2160 (full screen on a 4K monitor) */
     int fullscreen;  /* 0: window, 1: borderless full screen */
     int skip;        /* 1: start directly next time */
-    int show_fps;    /* 1: FPS counter in the game ([game] show_fps; F2 in game saves it too) */
+    int show_fps;    /* 1: FPS counter in the game ([game] show_fps; F1 in game saves it too) */
     int language;    /* PS3 system language (CELL_SYSUTIL_LANG_*), -1: not chosen yet */
 } Settings;
 
@@ -296,7 +296,7 @@ static int g_y_folder, g_y_rap, g_y_build;   /* setup screen */
 
 static const wchar_t* const g_names[ID_LAST - ID_RES_720] = {
     L"1280 \x00D7 720", L"2560 \x00D7 1440", L"3840 \x00D7 2160", L"Window", L"Full screen", L"Language",
-    L"Show the FPS counter (F2 in the game changes it too)",
+    L"Show the FPS counter (F1 in the game changes it too)",
     L"Start the game directly next time (hold Shift to see this window)",
     L"Saves", L"Logs", L"Quit", L"Play",
     L"Game folder", L"License", L"Build the game", L"Build log",
@@ -1357,7 +1357,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
     }
     if (g_settings.fullscreen)
         SetEnvironmentVariableW(L"TJ_WINDOW_MODE", L"borderless");
-    /* The FPS counter's start value; the game's Options page (F2) saves changes to this file. */
+    /* The FPS counter's start value; the game's Options page (F1) saves changes to this file. */
     SetEnvironmentVariableW(L"TJ_SHOW_FPS", g_settings.show_fps ? L"1" : L"0");
     SetEnvironmentVariableW(L"TJ_OPTIONS_FILE", g_ini);
     if (g_settings.language >= 0) {  /* read by the game's cellSysutilGetSystemParamInt */

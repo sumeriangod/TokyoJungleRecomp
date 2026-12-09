@@ -40,7 +40,7 @@ The day before, the same measurement gave 27 FPS with 26-29% of frames late.
 - **Command ring.** A libgcm-style FIFO recycle fixed a deadlock in very large frames.
 - **Guest hot paths.** Environment checks that ran thousands of times a second are now cached. That removed almost all of the remaining late frames.
 - **Window.** Alt no longer freezes the game, and closing the window ends the game cleanly, waiting for any save in progress.
-- **PC controls.** An in-game Controls screen (F1) rebinds every key, mouse button and controller button.
+- **PC controls.** An in-game Controls screen (F2) rebinds every key, mouse button and controller button.
 
 The August-September development notes are kept in
 [docs/HISTORY-2026-09.md](docs/HISTORY-2026-09.md). They cover the boot, the stalled
