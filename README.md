@@ -42,8 +42,9 @@ new folder. Then:
 1. **Start `TokyoJungle.exe`.**
 2. **Game folder:** choose your extracted game, the folder with `PARAM.SFO` and `USRDIR` inside.
    The launcher tells you which release it is.
-3. **License:** the launcher finds your `.rap` in the game folder, the folder above it or next to
-   `TokyoJungle.exe`; otherwise add it with the button:
+3. **License:** the launcher finds your `.rap` in the game folder, the folder above it, next to
+   `TokyoJungle.exe`, or in RPCS3 if you play the game there (see
+   [Troubleshooting](#troubleshooting)); otherwise add it with the button:
    `UP9000-NPUA80523_00-TOKYOJUNGLE00001.rap` (North America) or
    `EP9000-NPEA00275_00-00000020120613AR.rap` (Europe).
 4. **Build the game** and wait. The first build takes **5–30 minutes**; the window shows the step
@@ -171,6 +172,7 @@ with a controller they keep the original PS3 buttons:
 | Problem | What to do |
 |---|---|
 | The build stops with an error | Press **Build log** and read its last lines. Press **Build the game** again after fixing it; finished steps are skipped. |
+| "the license is missing" | Put your `.rap` in the game folder, or add it with the button. If you play the game on RPCS3, RPCS3 keeps it in its `dev_hdd0\home\00000001\exdata` folder; the launcher finds it there by itself when RPCS3 is in `C:\Emulator\PS3`, `Program Files\RPCS3` or Scoop, or has a shortcut named RPCS3 on the Desktop or in the Start menu. |
 | "has no USRDIR\EBOOT.BIN and PARAM.SFO" | Choose the extracted game folder itself, the one with `PARAM.SFO` and `USRDIR` inside. |
 | "RPCS3 did not decrypt the EBOOT" | The `.rap` isn't this copy's license (`UP9000-NPUA80523_00-TOKYOJUNGLE00001` or `EP9000-NPEA00275_00-00000020120613AR`). |
 | "the decrypted EBOOT is not the supported one" | A different game version: only v1.00 of `NPUA80523` or `NPEA00275` is supported, without the 1.01 update. |

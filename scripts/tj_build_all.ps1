@@ -131,8 +131,32 @@ $rapDirs = @($Root, $game.FullName, (Split-Path $game.FullName)) | Select-Object
 $rap = @($release.Rap, '*.rap') | ForEach-Object { $filter = $_
     $rapDirs | ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter $filter -ErrorAction SilentlyContinue } } |
     Select-Object -First 1
-if (-not $rap) { Fail-Input "the license is missing: put $($release.Rap) in $Root or in the game folder" }
-Write-Host "    game: $($game.Name) ($($release.Id))   license: $($rap.Name)"
+# Else RPCS3's own copy: it keeps the licenses of the games it plays in dev_hdd0\home\<user>\exdata.
+# It is portable, so look where it is usually unpacked and where shortcuts named like it point
+# (the launcher's find_rap looks in the same places); this release's file by name only.
+if (-not $rap) {
+    $rpcs3Dirs = @('C:\Emulator\PS3', (Join-Path $env:ProgramFiles 'RPCS3'),
+                   (Join-Path $env:USERPROFILE 'scoop\apps\rpcs3\current'))
+    $shell = New-Object -ComObject WScript.Shell
+    # shortcut: a shortcut renamed to something without "rpcs3" is not followed.
+    foreach ($place in 'Desktop', 'CommonDesktopDirectory', 'Programs', 'CommonPrograms') {
+        $top = [Environment]::GetFolderPath($place)
+        if (-not $top) { continue }
+        Get-ChildItem -LiteralPath $top -Recurse -Depth 2 -Filter '*rpcs3*.lnk' -ErrorAction SilentlyContinue |
+            ForEach-Object { $target = $shell.CreateShortcut($_.FullName).TargetPath
+                             if ($target -like '*\rpcs3.exe') { $rpcs3Dirs += Split-Path $target } }
+    }
+    $rap = $rpcs3Dirs | Select-Object -Unique |
+        Where-Object { Test-Path -LiteralPath (Join-Path $_ 'dev_hdd0\home') } |
+        ForEach-Object { Get-ChildItem -LiteralPath (Join-Path $_ 'dev_hdd0\home') -Directory -ErrorAction SilentlyContinue } |
+        ForEach-Object { Join-Path $_.FullName "exdata\$($release.Rap)" } |
+        Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1 | ForEach-Object { Get-Item -LiteralPath $_ }
+}
+if (-not $rap) {
+    Fail-Input ("the license is missing: put $($release.Rap) in $Root or in the game folder " +
+                "(RPCS3 keeps it in its dev_hdd0\home\00000001\exdata folder)")
+}
+Write-Host "    game: $($game.Name) ($($release.Id))   license: $($rap.FullName)"
 
 # --- 1. Tools ---------------------------------------------------------------------
 if ($Bundled) {
@@ -317,7 +341,8 @@ if ($needElf -or $needEdat) {
     }
     $exdata = Join-Path (Split-Path $Rpcs3) 'dev_hdd0\home\00000001\exdata'
     New-Item -ItemType Directory -Force -Path $exdata | Out-Null
-    Copy-Item -LiteralPath $rap.FullName -Destination $exdata -Force
+    # Not when the license came from this same RPCS3's exdata (a file cannot be copied over itself).
+    if ($rap.FullName -ne (Join-Path $exdata $rap.Name)) { Copy-Item -LiteralPath $rap.FullName -Destination $exdata -Force }
     Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $Dec '*')
     Copy-Item -LiteralPath (Join-Path $game.FullName 'USRDIR\EBOOT.BIN') -Destination $Dec
     if (Test-Path -LiteralPath $edatBackup) { Copy-Item -LiteralPath $edatBackup (Join-Path $Dec 'tj.edat') } else { Copy-Item -LiteralPath $edat $Dec }

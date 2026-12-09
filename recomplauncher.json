@@ -6,7 +6,7 @@
   "inputs": [
     {
       "id": "game",
-      "label": "Your extracted Tokyo Jungle folder, North American (NPUA80523) or European (NPEA00275) PSN release, v1.00 without the update, with PARAM.SFO and USRDIR inside. Put its license (UP9000-NPUA80523_00-TOKYOJUNGLE00001.rap or EP9000-NPEA00275_00-00000020120613AR.rap) in that folder too.",
+      "label": "Your extracted Tokyo Jungle folder, North American (NPUA80523) or European (NPEA00275) PSN release, v1.00 without the update, with PARAM.SFO and USRDIR inside. Put its license (UP9000-NPUA80523_00-TOKYOJUNGLE00001.rap or EP9000-NPEA00275_00-00000020120613AR.rap) in that folder too; if you play it on RPCS3, it is in RPCS3's dev_hdd0\\home\\00000001\\exdata folder.",
       "formats": [{ "type": "folder" }],
       "check": { "file": "USRDIR/data/tj.edat", "ids": ["NPUA80523", "NPEA00275"] }
     }

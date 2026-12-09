@@ -42,6 +42,7 @@
 #include <shellapi.h>
 #include <wincodec.h>
 #include <shobjidl.h>
+#include <shlobj.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <wchar.h>
@@ -492,8 +493,13 @@ static void paint_setup(HDC mem, int m, int w) {
                                                : L"North American release (NPUA80523).", one);
 
     wchar_t rap_hint[160];
-    if (g_rap[0]) swprintf(rap_hint, 160, L"Found: it unlocks your copy for the build.");
-    else swprintf(rap_hint, 160, L"Your copy's %ls.", g_release ? release_rap(g_release) : L".rap file");
+    if (g_rap[0])
+        swprintf(rap_hint, 160, wcsstr(g_rap, L"\\dev_hdd0\\home\\")
+                 ? L"Found in RPCS3: it unlocks your copy for the build."
+                 : L"Found: it unlocks your copy for the build.");
+    else if (g_release)   /* the button names the file */
+        swprintf(rap_hint, 160, L"Not found. RPCS3 keeps it in dev_hdd0\\home\\00000001\\exdata.");
+    else swprintf(rap_hint, 160, L"Your copy's .rap file.");
     text_at(mem, g_f_label, C_DIM, m, g_y_rap, w, S(18), L"LICENSE", one);
     text_at(mem, g_f_hint, C_DIM, m, g_y_rap + hint_y, w, S(SETUP_HINT_H), rap_hint, one);
 
@@ -582,9 +588,12 @@ static void draw_button(const DRAWITEMSTRUCT* d) {
         fill_round(mem, &r, !off && (hot || down) ? C_PANEL_HOT : C_PANEL,
                    !off && (hot || down) ? C_PANEL_HOT : C_PANEL, S(10));
         const wchar_t* rap_name = wcsrchr(g_rap, L'\\');
+        wchar_t add_rap[96];
+        if (g_release) swprintf(add_rap, 96, L"Add %ls\x2026", release_rap(g_release));
+        else wcscpy(add_rap, L"Add your license file (.rap)\x2026");
         const wchar_t* text = id == ID_FOLDER
             ? (g_game[0] ? g_game : L"Choose the extracted game folder\x2026")
-            : (g_rap[0] ? (rap_name ? rap_name + 1 : g_rap) : L"Add your license file (.rap)\x2026");
+            : (g_rap[0] ? (rap_name ? rap_name + 1 : g_rap) : add_rap);
         RECT t = { r.left + S(14), r.top, r.right - S(14), r.bottom };
         SelectObject(mem, g_f_button);
         SetTextColor(mem, off ? C_DIM : C_TEXT);
@@ -698,8 +707,70 @@ static int engine_current(const wchar_t* engine) {
     return !strncmp(v, g_commit, sizeof g_commit - 1);
 }
 
+/* RPCS3 keeps the licenses of the games it plays in dev_hdd0\home\<user>\exdata: this release's
+ * file there, into g_rap. */
+static void rap_in_rpcs3(const wchar_t* dir, const wchar_t* name) {
+    wchar_t pattern[MAXP], path[MAXP];
+    WIN32_FIND_DATAW fd;
+    swprintf(pattern, MAXP, L"%ls\\dev_hdd0\\home\\*", dir);
+    HANDLE h = FindFirstFileW(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == L'.') continue;
+        swprintf(path, MAXP, L"%ls\\dev_hdd0\\home\\%ls\\exdata\\%ls", dir, fd.cFileName, name);
+        if (exists(path)) wcscpy(g_rap, path);
+    } while (!g_rap[0] && FindNextFileW(h, &fd));
+    FindClose(h);
+}
+
+/* What a shortcut opens, "" if it cannot be read. */
+static void shortcut_target(const wchar_t* lnk, wchar_t* out) {
+    IShellLinkW* sl = NULL;
+    IPersistFile* pf = NULL;
+    out[0] = 0;
+    if (FAILED(CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void**)&sl)))
+        return;
+    if (SUCCEEDED(IShellLinkW_QueryInterface(sl, &IID_IPersistFile, (void**)&pf))) {
+        if (FAILED(IPersistFile_Load(pf, lnk, STGM_READ)) || FAILED(IShellLinkW_GetPath(sl, out, MAXP, NULL, 0)))
+            out[0] = 0;
+        IPersistFile_Release(pf);
+    }
+    IShellLinkW_Release(sl);
+}
+
+/* Shortcuts named like RPCS3 in dir and up to depth folders below it: the license in the
+ * RPCS3 they open. A shortcut renamed to something without "rpcs3" is not followed. */
+static void rap_from_shortcuts(const wchar_t* dir, const wchar_t* name, int depth) {
+    wchar_t pattern[MAXP], path[MAXP], target[MAXP], low[MAX_PATH];
+    WIN32_FIND_DATAW fd;
+    swprintf(pattern, MAXP, L"%ls\\*", dir);
+    HANDLE h = FindFirstFileW(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (fd.cFileName[0] == L'.') continue;
+        swprintf(path, MAXP, L"%ls\\%ls", dir, fd.cFileName);
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            if (depth > 0) rap_from_shortcuts(path, name, depth - 1);
+            continue;
+        }
+        wcsncpy(low, fd.cFileName, MAX_PATH - 1);
+        low[MAX_PATH - 1] = 0;
+        _wcslwr(low);
+        const size_t n = wcslen(low);
+        if (n < 4 || wcscmp(low + n - 4, L".lnk") || !wcsstr(low, L"rpcs3")) continue;
+        shortcut_target(path, target);
+        wchar_t* exe = wcsrchr(target, L'\\');
+        if (exe && !_wcsicmp(exe + 1, L"rpcs3.exe")) {
+            *exe = 0;
+            rap_in_rpcs3(target, name);
+        }
+    } while (!g_rap[0] && FindNextFileW(h, &fd));
+    FindClose(h);
+}
+
 /* The license where the build looks for it (the game folder, the folder above it, next to
- * this launcher): this release's file by name first, else any .rap. */
+ * this launcher): this release's file by name first, else any .rap. Else in RPCS3, in the
+ * same places as the build: where it is usually unpacked, then where shortcuts to it point. */
 static void find_rap(void) {
     wchar_t dirs[3][MAXP], pattern[MAXP];
     g_rap[0] = 0;
@@ -720,6 +791,24 @@ static void find_rap(void) {
                 FindClose(h);
             }
         }
+    if (g_rap[0]) return;
+    const wchar_t* name = release_rap(g_release);
+    wchar_t dir[MAXP];
+    rap_in_rpcs3(L"C:\\Emulator\\PS3", name);
+    DWORD n = GetEnvironmentVariableW(L"ProgramFiles", dir, MAX_PATH);
+    if (!g_rap[0] && n && n < MAX_PATH) {
+        wcscat(dir, L"\\RPCS3");
+        rap_in_rpcs3(dir, name);
+    }
+    n = GetEnvironmentVariableW(L"USERPROFILE", dir, MAX_PATH);
+    if (!g_rap[0] && n && n < MAX_PATH) {
+        wcscat(dir, L"\\scoop\\apps\\rpcs3\\current");
+        rap_in_rpcs3(dir, name);
+    }
+    static const int places[] = { CSIDL_DESKTOPDIRECTORY, CSIDL_COMMON_DESKTOPDIRECTORY,
+                                  CSIDL_PROGRAMS, CSIDL_COMMON_PROGRAMS };
+    for (int i = 0; i < 4 && !g_rap[0]; i++)
+        if (SUCCEEDED(SHGetFolderPathW(NULL, places[i], NULL, 0, dir))) rap_from_shortcuts(dir, name, 2);
 }
 
 /* After a change: what was picked, what can be clicked, what screen readers hear. */
