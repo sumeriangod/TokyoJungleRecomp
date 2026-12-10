@@ -19,10 +19,11 @@ emulated at run time.
 - **Built with a double-click**: the launcher builds the game from your copy with the tools in the zip
 
 Tokyo Jungle was a digital-only PS3 exclusive whose studios are gone, and the PS3 store is closing.
-This repository is a fork of [SilvioDiaz/tokyojungle](https://github.com/SilvioDiaz/tokyojungle), the
-port started by [sp00nznet](https://github.com/sp00nznet): see [Credits](#credits).
+This project started as a fork of [SilvioDiaz/tokyojungle](https://github.com/SilvioDiaz/tokyojungle),
+the port started by [sp00nznet](https://github.com/sp00nznet), and is now developed on its own: see
+[Credits](#credits).
 
-> **Made with AI.** This fork's changes (the European release, the launcher, 4K, the in-game options,
+> **Made with AI.** This project's changes (the European release, the launcher, 4K, the in-game options,
 > SMAA and the build) were written by an AI agent (Claude), directed and play-tested by a person.
 
 > **You need your own copy of the game.** This repository contains no game data: no code, assets,
@@ -218,10 +219,10 @@ EBOOT.BIN ──RPCS3 + your .rap──► EBOOT.ELF
 More in [docs/ABOUT.md](docs/ABOUT.md).
 
 <details>
-<summary><b>What this fork adds to the build</b></summary>
+<summary><b>What this project adds to the build</b></summary>
 
 Building from the original instructions failed on a clean machine, because the port was made with
-newer ps3recomp tools and steps than the README listed. This fork scripts all of it:
+newer ps3recomp tools and steps than they listed. This project scripts all of it:
 
 - `patches/ps3recomp/tj-build-fixes.patch`: ps3recomp fixes from after the pinned commit —
   the find_functions call-target pass; the SPU lifter's `bi $rN` classification, non-r0 link
@@ -325,7 +326,7 @@ Never commit game files or anything made from them: the decrypted EBOOT, `tj.eda
 - **Automatic build, launcher and build fixes:** [Silvio Diaz](https://github.com/SilvioDiaz).
 - **Save transactions** (a failed save keeps the previous one; `src/tj_savedata_transaction.cpp`,
   `docs/SAVEDATA-TRANSACTIONS.md`): [MatyMeatBoy](https://github.com/MatyMeatBoy).
-- **This fork** (European release and languages, new launcher, 4K, FPS counter, in-game options,
+- **This project** (European release and languages, new launcher, 4K, FPS counter, in-game options,
   SMAA): [sumeriangod](https://github.com/sumeriangod).
 - Movies are decoded with [FFmpeg](https://ffmpeg.org); decryption uses [RPCS3](https://rpcs3.net).
   Neither is included in this repository.
