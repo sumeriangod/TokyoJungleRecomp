@@ -1,0 +1,105 @@
+diff --git a/libs/input/cellPad.c b/libs/input/cellPad.c
+index c0169d2..ea34213 100644
+--- a/libs/input/cellPad.c
++++ b/libs/input/cellPad.c
+@@ -792,6 +792,7 @@ typedef struct PadOvlOption {
+ static PadOvlOption s_ovl_opts[PAD_OVL_MAX_OPTIONS];
+ static volatile LONG s_ovl_opt_count;
+ static int s_ovl_page, s_ovl_opt_row;
++static int s_ovl_opt_armed = -1;       /* action row waiting for its second press */
+ 
+ void cellPad_overlay_toggle(void);
+ void cellPad_overlay_key(int vk, long lp);
+@@ -939,13 +940,14 @@ int cellPad_overlay_capturing(void) { return s_ovl_open && s_ovl_capture; }
+ 
+ /* Game options for the Options page. Call before the window opens (startup);
+  * label/help/values must stay valid for the whole run. Returns the option's
+- * index, or -1 when it was rejected. */
++ * index, or -1 when it was rejected. count 1 makes an action (like quitting):
++ * the first press asks for a second one, which calls set(0). */
+ int cellPad_overlay_register_option(const char* label, const char* help,
+                                     const char* const* values, int count,
+                                     int (*get)(void), int (*set)(int))
+ {
+     const LONG n = s_ovl_opt_count;
+-    if (!label || !values || count < 2 || !get || !set || n >= PAD_OVL_MAX_OPTIONS) {
++    if (!label || !values || count < 1 || !get || !set || n >= PAD_OVL_MAX_OPTIONS) {
+         fprintf(stderr, "[cellPad] option '%s' not registered\n", label ? label : "(null)");
+         return -1;
+     }
+@@ -983,6 +985,7 @@ static void pad_ovl_show_page(int page)
+     s_ovl_page = page;
+     if (page == PAD_OVL_PAGE_OPTIONS) {
+         s_ovl_opt_status[0] = 0;
++        s_ovl_opt_armed = -1;
+         if (s_ovl_opt_row >= (int)s_ovl_opt_count) s_ovl_opt_row = 0;
+     }
+     if (page == PAD_OVL_PAGE_CONTROLS) {
+@@ -1021,6 +1024,17 @@ static void pad_ovl_option_step(int index, int dir)
+ {
+     if (index < 0 || index >= (int)s_ovl_opt_count) return;
+     const PadOvlOption* o = &s_ovl_opts[index];
++    if (o->count == 1) {   /* an action: the second press runs it */
++        if (s_ovl_opt_armed != index) {
++            s_ovl_opt_armed = index;
++            snprintf(s_ovl_opt_status, sizeof(s_ovl_opt_status), "%s: press again to confirm.", o->label);
++            return;
++        }
++        s_ovl_opt_armed = -1;
++        s_ovl_opt_status[0] = 0;
++        o->set(0);
++        return;
++    }
+     int cur = o->get();
+     if (cur < 0 || cur >= o->count) cur = 0;
+     const int next = (cur + dir + o->count) % o->count;
+@@ -1036,6 +1050,10 @@ static void pad_ovl_options_key(int vk, long lp)
+ {
+     const int repeat = (lp & (1L << 30)) != 0;
+     const int n = (int)s_ovl_opt_count;
++    if ((vk == VK_UP || vk == VK_DOWN) && s_ovl_opt_armed >= 0) {   /* leaving the row cancels */
++        s_ovl_opt_armed = -1;
++        s_ovl_opt_status[0] = 0;
++    }
+     switch (vk) {
+     case VK_UP:    if (n) s_ovl_opt_row = (s_ovl_opt_row + n - 1) % n; break;
+     case VK_DOWN:  if (n) s_ovl_opt_row = (s_ovl_opt_row + 1) % n; break;
+@@ -1402,7 +1420,8 @@ static void pad_ovl_draw_options(HDC dc, int w, int h, HFONT f_title, HFONT f_he
+         int cur = o->get();
+         if (cur < 0 || cur >= o->count) cur = 0;
+         char cell[64];
+-        snprintf(cell, sizeof(cell), selected ? "<   %s   >" : "%s", o->values[cur]);
++        snprintf(cell, sizeof(cell), selected ? "<   %s   >" : "%s",
++                 s_ovl_opt_armed == i ? "Press again" : o->values[cur]);
+         if (selected) pad_ovl_box(dc, 754, y + 8, 200, row_h - 20, RGB(52, 46, 24), accent);
+         pad_ovl_text(dc, f_row, selected ? accent : fg, 760, y + 8, 188, row_h - 20, cell,
+                      selected ? DT_CENTER : DT_LEFT);
+diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
+index 11f7779..2509674 100644
+--- a/libs/video/rsx_d3d12_backend.c
++++ b/libs/video/rsx_d3d12_backend.c
+@@ -22389,6 +22389,15 @@ static int tj_rumble_set(int on) { cellPad_rumble_set(on); return tj_option_save
+ static const char* const s_tj_volume_values[] = {"0%", "25%", "50%", "75%", "100%"};
+ static int tj_volume_get(void) { return (cellAudio_volume_percent() + 12) / 25; }
+ static int tj_volume_set(int i) { cellAudio_set_volume_percent(i * 25); return tj_option_save("volume", i * 25); }
++/* Quit to desktop: the same WM_CLOSE as the close button and Alt+F4. */
++static const char* const s_tj_quit_values[] = {"Quit"};
++static int tj_quit_get(void) { return 0; }
++static int tj_quit_set(int unused)
++{
++    (void)unused;
++    HWND hwnd = s_d3d.hwnd;
++    return hwnd && PostMessageA(hwnd, WM_CLOSE, 0, 0) ? 1 : 0;
++}
+ 
+ /* Before the window opens: the starting values and the Options page entries. */
+ static void d3d12_options_register(void)
+@@ -22416,6 +22425,8 @@ static void d3d12_options_register(void)
+                                     s_tj_fps_values, 2, cellPad_rumble_get, tj_rumble_set);
+     cellPad_overlay_register_option("Volume", "All game sound: music, effects and movies.",
+                                     s_tj_volume_values, 5, tj_volume_get, tj_volume_set);
++    cellPad_overlay_register_option("Quit to desktop", "Closes the game. Anything not saved yet is lost.",
++                                    s_tj_quit_values, 1, tj_quit_get, tj_quit_set);
+ }
+ 
+ static int d3d12_fps_ensure(void)

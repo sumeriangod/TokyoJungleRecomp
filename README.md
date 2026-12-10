@@ -141,7 +141,7 @@ Keyboard, mouse buttons and Xbox-style controllers all work. Press **F2** in gam
 `engine\controls.ini` and apply right away.
 
 **F1** opens the in-game Options: FPS counter, smoothing (off, FXAA or SMAA), keyboard prompts,
-vibration and volume. Changes apply at once and are remembered (`launcher.ini`).
+vibration, volume and Quit to desktop. Changes apply at once and are remembered (`launcher.ini`).
 
 | Action | Keyboard | Controller |
 |--------|----------|------------|
@@ -158,8 +158,8 @@ vibration and volume. Changes apply at once and are remembered (`launcher.ini`).
 | Items, menus | Numpad 8 / 2 / 4 / 6 | D-pad |
 
 The first connected controller is player 1, whatever slot Windows gives it (with Steam open,
-the real pad often isn't in the first slot). To quit, close the window; a save in progress
-finishes first.
+the real pad often isn't in the first slot). To quit, close the window, press Alt+F4 or pick
+Quit to desktop in the Options (F1, press it twice); a save in progress finishes first.
 
 With keyboard and mouse, menus show your PC keys instead of PS3 buttons (F1 > Keyboard prompts);
 with a controller they keep the original PS3 buttons:
@@ -259,6 +259,8 @@ newer ps3recomp tools and steps than they listed. This project scripts all of it
 - SMAA: `patches/ps3recomp/tj-smaa.patch` adds it as the third Smoothing choice (the default),
   using the official SMAA in `third_party/smaa`; `CMakeLists.txt` turns `SMAA.hlsl` into a C array
   for the renderer. If SMAA cannot start, the game falls back to FXAA.
+- Quit to desktop: `patches/ps3recomp/tj-quit.patch` adds it to the Options page. It asks for a
+  second press, then closes the window like Alt+F4.
 
 </details>
 
@@ -281,6 +283,7 @@ git apply ../tokyojungle/patches/ps3recomp/tj-savedata-atomic.patch
 git apply ../tokyojungle/patches/ps3recomp/tj-zig.patch
 git apply ../tokyojungle/patches/ps3recomp/tj-options.patch
 git apply ../tokyojungle/patches/ps3recomp/tj-smaa.patch
+git apply ../tokyojungle/patches/ps3recomp/tj-quit.patch
 cd ../tokyojungle
 pip install -r requirements.txt
 cp /path/to/EBOOT.ELF /path/to/PARAM.SFO input/

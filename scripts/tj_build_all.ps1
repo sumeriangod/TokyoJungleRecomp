@@ -273,7 +273,7 @@ function Read-Stamp($path) {
 }
 $Patches = @('ps3recomp-tokyojungle-2026-10-17.patch', 'tj-build-fixes.patch', 'tj-region.patch',
              'tj-render-4k.patch', 'tj-fps-osd.patch', 'tj-savedata-atomic.patch', 'tj-zig.patch',
-             'tj-options.patch', 'tj-smaa.patch')
+             'tj-options.patch', 'tj-smaa.patch', 'tj-quit.patch')
 $PatchStamp = ($Patches | ForEach-Object {
     (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $Repo "patches\ps3recomp\$_")).Hash
 }) -join ' '
