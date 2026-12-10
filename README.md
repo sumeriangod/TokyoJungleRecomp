@@ -75,8 +75,8 @@ log: `build.log` for the build, the files that **Logs** opens for the game.
 2. Takes this project and ps3recomp (at the commit this port was made for, with the port's
    patches) from the zip's `source\`.
 3. Decrypts `EBOOT.BIN` and `tj.edat` with **your** `.rap` through RPCS3. An existing RPCS3 install
-   is used if found; otherwise the portable build is downloaded from the
-   [official RPCS3 releases](https://github.com/RPCS3/rpcs3-binaries-win) and checked by SHA-256.
+   is used if found; otherwise, or if it can't decrypt them, the latest portable build is downloaded
+   from the [official RPCS3 releases](https://github.com/RPCS3/rpcs3-binaries-win) and checked by SHA-256.
    The decrypted EBOOT must match the tested one byte for byte
    ([hashes](docs/GAME_INPUT_HASHES.md)).
 4. Recompiles the PS3 code (PPU) and the 18 SPU programs to C, then compiles everything.

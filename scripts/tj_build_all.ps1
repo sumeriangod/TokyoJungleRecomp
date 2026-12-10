@@ -308,39 +308,40 @@ $inElf = Join-Path $InDir 'EBOOT.ELF'
 # Decrypt again when input\ holds the other release's EBOOT (or none).
 $needElf = -not (Test-Path $inElf) -or (Get-FileHash $inElf -Algorithm SHA256).Hash -ne $release.ElfSha
 $needEdat = (Get-Item -LiteralPath $edat).Length -ne 22   # the decrypted tj.edat is 22 bytes
-if ($needElf -or $needEdat) {
-    Say 'Decrypting the game with your license (RPCS3)' 0.15
-    if (-not $Rpcs3) {
-        foreach ($c in @('C:\Emulator\PS3\rpcs3.exe', "$env:ProgramFiles\RPCS3\rpcs3.exe",
-                         (Join-Path $Work 'rpcs3\rpcs3.exe'))) { if (Test-Path $c) { $Rpcs3 = $c; break } }
+# The latest portable RPCS3, into .build\rpcs3 over any older copy there.
+function Get-Rpcs3 {
+    Say 'Downloading the latest RPCS3 (github.com/RPCS3/rpcs3-binaries-win)'
+    $rel = curl.exe -sL https://api.github.com/repos/RPCS3/rpcs3-binaries-win/releases/latest | ConvertFrom-Json
+    $asset = $rel.assets | Where-Object { $_.name -like '*_win64_msvc.7z' } | Select-Object -First 1
+    $hash = $rel.assets | Where-Object { $_.name -like '*_win64_msvc.7z.sha256' } | Select-Object -First 1
+    if (-not $asset) { Fail 'could not find the RPCS3 download' }
+    $archive = Join-Path $Work 'rpcs3.7z'
+    Run 'download RPCS3' { curl.exe -sL -o $archive $asset.browser_download_url }
+    if ($hash) {
+        $want = ((curl.exe -sL $hash.browser_download_url) -split '\s+')[0].ToUpper()
+        if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $want) { Fail 'the RPCS3 download is corrupt (SHA-256)' }
     }
-    if (-not $Rpcs3) {
-        Write-Host '    Downloading portable RPCS3 (github.com/RPCS3/rpcs3-binaries-win)'
-        $rel = curl.exe -sL https://api.github.com/repos/RPCS3/rpcs3-binaries-win/releases/latest | ConvertFrom-Json
-        $asset = $rel.assets | Where-Object { $_.name -like '*_win64_msvc.7z' } | Select-Object -First 1
-        $hash = $rel.assets | Where-Object { $_.name -like '*_win64_msvc.7z.sha256' } | Select-Object -First 1
-        if (-not $asset) { Fail 'could not find the RPCS3 download' }
-        $archive = Join-Path $Work 'rpcs3.7z'
-        Run 'download RPCS3' { curl.exe -sL -o $archive $asset.browser_download_url }
-        if ($hash) {
-            $want = ((curl.exe -sL $hash.browser_download_url) -split '\s+')[0].ToUpper()
-            if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $want) { Fail 'the RPCS3 download is corrupt (SHA-256)' }
-        }
-        $dir = Join-Path $Work 'rpcs3'
-        New-Item -ItemType Directory -Force -Path $dir | Out-Null
-        # Windows' own tar opens this .7z only on recent builds; older Windows 10
-        # fails with "LZMA codec is unsupported". Then use 7-Zip (installed if missing).
-        & tar.exe -xf $archive -C $dir *>&1 | ForEach-Object { "$_" } | Add-Content -LiteralPath $Log
-        if ($LASTEXITCODE -or -not (Test-Path (Join-Path $dir 'rpcs3.exe'))) {
-            $sevenZip = Find-7Zip
-            if (-not $sevenZip) { Winget-Install '7zip.7zip' @(); $sevenZip = Find-7Zip }
-            if (-not $sevenZip) { Fail 'could not extract RPCS3: install 7-Zip (https://7-zip.org) and build again' }
-            Run 'extract RPCS3 (7-Zip)' { & $sevenZip x -y "-o$dir" $archive }
-        }
-        $Rpcs3 = Join-Path $dir 'rpcs3.exe'
+    $dir = Join-Path $Work 'rpcs3'
+    if (Test-Path $dir) { Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $dir }
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    # Windows' own tar opens this .7z only on recent builds; older Windows 10
+    # fails with "LZMA codec is unsupported". Then use 7-Zip (installed if missing).
+    & tar.exe -xf $archive -C $dir *>&1 | ForEach-Object { "$_" } | Add-Content -LiteralPath $Log
+    if ($LASTEXITCODE -or -not (Test-Path (Join-Path $dir 'rpcs3.exe'))) {
+        $sevenZip = Find-7Zip
+        if (-not $sevenZip) { Winget-Install '7zip.7zip' @(); $sevenZip = Find-7Zip }
+        if (-not $sevenZip) { Fail 'could not extract RPCS3: install 7-Zip (https://7-zip.org) and build again' }
+        Run 'extract RPCS3 (7-Zip)' { & $sevenZip x -y "-o$dir" $archive }
     }
-    $exdata = Join-Path (Split-Path $Rpcs3) 'dev_hdd0\home\00000001\exdata'
-    New-Item -ItemType Directory -Force -Path $exdata | Out-Null
+    return Join-Path $dir 'rpcs3.exe'
+}
+# Decrypts EBOOT.BIN and tj.edat into $Dec with $exe; true when both came out. RPCS3's own
+# lines about it go to build.log, so a failure there says why.
+function Invoke-Decrypt($exe) {
+    Add-Content -LiteralPath $Log -Value "    RPCS3: $exe"
+    $exdata = Join-Path (Split-Path $exe) 'dev_hdd0\home\00000001\exdata'
+    # A new RPCS3 writes no log on its first run unless log\ is already there.
+    New-Item -ItemType Directory -Force -Path $exdata, (Join-Path (Split-Path $exe) 'log') | Out-Null
     # Not when the license came from this same RPCS3's exdata (a file cannot be copied over itself).
     if ($rap.FullName -ne (Join-Path $exdata $rap.Name)) { Copy-Item -LiteralPath $rap.FullName -Destination $exdata -Force }
     Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $Dec '*')
@@ -348,8 +349,35 @@ if ($needElf -or $needEdat) {
     if (Test-Path -LiteralPath $edatBackup) { Copy-Item -LiteralPath $edatBackup (Join-Path $Dec 'tj.edat') } else { Copy-Item -LiteralPath $edat $Dec }
     # One file per call: RPCS3 decrypts only the first path it is given.
     foreach ($f in @('EBOOT.BIN', 'tj.edat')) {
-        Start-Process -FilePath $Rpcs3 -WorkingDirectory (Split-Path $Rpcs3) -Wait -WindowStyle Hidden `
+        Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -Wait -WindowStyle Hidden `
             -ArgumentList @('--headless', '--decrypt', "`"$Dec\$f`"") | Out-Null
+        # Its log: in log\ in recent builds, next to rpcs3.exe in old ones. First line = its version.
+        $rlog = @('log\RPCS3.log', 'RPCS3.log') | ForEach-Object { Join-Path (Split-Path $exe) $_ } |
+            Where-Object { Test-Path -LiteralPath $_ } | ForEach-Object { Get-Item -LiteralPath $_ } |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        if ($rlog) {
+            $lines = @(Get-Content -LiteralPath $rlog.FullName -Encoding UTF8 -ErrorAction SilentlyContinue)
+            if ($lines) {
+                @($lines[0]) + @($lines | Where-Object { $_ -match 'DECRYPT:|EDAT:|SELF:|^\S[EF] ' }) |
+                    ForEach-Object { "    $_" } | Add-Content -LiteralPath $Log
+            }
+        }
+    }
+    return (Test-Path (Join-Path $Dec 'EBOOT.elf')) -and (Test-Path (Join-Path $Dec 'tj.edat.unedat'))
+}
+if ($needElf -or $needEdat) {
+    Say 'Decrypting the game with your license (RPCS3)' 0.15
+    $fresh = $false
+    if (-not $Rpcs3) {
+        foreach ($c in @('C:\Emulator\PS3\rpcs3.exe', "$env:ProgramFiles\RPCS3\rpcs3.exe",
+                         (Join-Path $Work 'rpcs3\rpcs3.exe'))) { if (Test-Path $c) { $Rpcs3 = $c; break } }
+    }
+    if (-not $Rpcs3) { $Rpcs3 = Get-Rpcs3; $fresh = $true }
+    # An RPCS3 already on the PC (the player's, or one an older build downloaded) may be too old.
+    if (-not (Invoke-Decrypt $Rpcs3) -and -not $fresh) {
+        Say 'RPCS3 could not decrypt the game: trying again with the latest RPCS3'
+        $Rpcs3 = Get-Rpcs3
+        Invoke-Decrypt $Rpcs3 | Out-Null
     }
     $elf = Join-Path $Dec 'EBOOT.elf'
     if (-not (Test-Path $elf)) { Fail-Input 'RPCS3 did not decrypt the EBOOT (is the .rap this game''s license?)' }
