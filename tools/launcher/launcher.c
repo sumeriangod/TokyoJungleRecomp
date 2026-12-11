@@ -162,6 +162,7 @@ static const char k_setup_ps1[] =
     "}\r\n"
     "function Log-Run([scriptblock]$cmd) { & $cmd *>&1 | ForEach-Object { \"$_\" } | Add-Content -LiteralPath $log }\r\n"
     "$git = Find-Git\r\n"
+    "if (-not $git -and $env:RECOMPLAUNCHER -eq '1') { Stop-Setup 'Git is missing: install it from git-scm.com, then set up again' }\r\n"
     "if (-not $git) {\r\n"
     "    Write-Host 'progress 0 Installing Git'\r\n"
     "    Log-Run { winget install -e --id Git.Git --silent --accept-package-agreements --accept-source-agreements --disable-interactivity }\r\n"
@@ -1275,14 +1276,15 @@ static int same_file(const wchar_t* a, const wchar_t* b) {
     return ok && na == nb && na < sizeof da && !memcmp(da, db, na);
 }
 
-/* Whether --prepare has nothing to do: engine\ is complete, built from this launcher's commit,
- * and (with a game folder) from that folder's release, whose tj.edat the build already
- * decrypted. Only for a launcher that knows its commit (the release's). */
+/* Whether --prepare has nothing to do: engine\ is complete (with the decrypted tj.edat a
+ * RecompLauncher build leaves there), built from this launcher's commit and (with a game
+ * folder) from that folder's release. Only for a launcher that knows its commit (the
+ * release's). */
 static int already_built(const wchar_t* game) {
     if (!g_commit[0] || g_rebuild) return 0;
     wchar_t engine[MAXP], p[MAXP], q[MAXP];
     join(engine, g_base, L"engine");
-    const wchar_t* need[] = { L"tokyojungle.exe", L"input\\EBOOT.ELF", L"input\\PARAM.SFO" };
+    const wchar_t* need[] = { L"tokyojungle.exe", L"input\\EBOOT.ELF", L"input\\PARAM.SFO", L"tj.edat" };
     for (size_t i = 0; i < sizeof need / sizeof need[0]; i++) {
         join(p, engine, need[i]);
         if (!exists(p)) return 0;
@@ -1291,10 +1293,7 @@ static int already_built(const wchar_t* game) {
     if (!game || !game[0]) return 1;
     join(p, game, L"PARAM.SFO");
     join(q, engine, L"input\\PARAM.SFO");
-    if (!same_file(p, q)) return 0;          /* another release, or another copy of the game */
-    WIN32_FILE_ATTRIBUTE_DATA fa;
-    join(p, game, L"USRDIR\\data\\tj.edat");  /* the build leaves it decrypted: 22 bytes */
-    return GetFileAttributesExW(p, GetFileExInfoStandard, &fa) && !fa.nFileSizeHigh && fa.nFileSizeLow == 22;
+    return same_file(p, q);                  /* else another release, or another copy of the game */
 }
 
 static int prepare(const wchar_t* game) {

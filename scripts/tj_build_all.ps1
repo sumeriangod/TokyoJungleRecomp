@@ -46,6 +46,9 @@ $Releases = @{
     EU = @{ Id = 'NPEA00275'; Rap = 'EP9000-NPEA00275_00-00000020120613AR.rap'
             ElfSha = 'AFD07ED514F7812029E7A12C3C9D843F9F5DDFB008558D7C02BDC3741C4A83F0' }
 }
+# Under RecompLauncher the build writes only in -Root: nothing in the player's game folder
+# (the decrypted tj.edat goes to engine\), only its own RPCS3 in .build\rpcs3, no winget.
+$Launcher = $env:RECOMPLAUNCHER -eq '1'
 New-Item -ItemType Directory -Force -Path $Work | Out-Null
 
 $script:At = 0.0
@@ -84,6 +87,8 @@ function Refresh-Path {
                 [Environment]::GetEnvironmentVariable('Path', 'User')
 }
 function Winget-Install($id, $extra) {
+    # Under RecompLauncher nothing is installed: the caller then says what is missing.
+    if ($Launcher) { Add-Content -LiteralPath $Log -Value "    not installing $id (RecompLauncher)"; return }
     Say "Installing $id (winget)"
     $wargs = @('install', '-e', '--id', $id, '--silent', '--accept-package-agreements',
               '--accept-source-agreements', '--disable-interactivity') + $extra
@@ -317,7 +322,10 @@ $edatBackup = "$edat.original"
 $inElf = Join-Path $InDir 'EBOOT.ELF'
 # Decrypt again when input\ holds the other release's EBOOT (or none).
 $needElf = -not (Test-Path $inElf) -or (Get-FileHash $inElf -Algorithm SHA256).Hash -ne $release.ElfSha
-$needEdat = (Get-Item -LiteralPath $edat).Length -ne 22   # the decrypted tj.edat is 22 bytes
+# Under RecompLauncher the decrypted tj.edat is engine\tj.edat; the player's own is left as it is.
+$engineEdat = Join-Path $Root 'engine\tj.edat'
+$needEdat = if ($Launcher) { $needElf -or -not (Test-Path -LiteralPath $engineEdat) }
+            else { (Get-Item -LiteralPath $edat).Length -ne 22 }   # the decrypted tj.edat is 22 bytes
 # The latest portable RPCS3, into .build\rpcs3 over any older copy there.
 function Get-Rpcs3 {
     Say 'Downloading the latest RPCS3 (github.com/RPCS3/rpcs3-binaries-win)'
@@ -381,8 +389,10 @@ if ($needElf -or $needEdat) {
     Say 'Decrypting the game with your license (RPCS3)' 0.15
     $fresh = $false
     if (-not $Rpcs3) {
-        foreach ($c in @('C:\Emulator\PS3\rpcs3.exe', "$env:ProgramFiles\RPCS3\rpcs3.exe",
-                         (Join-Path $Work 'rpcs3\rpcs3.exe'))) { if (Test-Path $c) { $Rpcs3 = $c; break } }
+        # Under RecompLauncher only our own RPCS3 in .build\rpcs3: the player's is never used or written to.
+        $cands = if ($Launcher) { @(Join-Path $Work 'rpcs3\rpcs3.exe') }
+                 else { @('C:\Emulator\PS3\rpcs3.exe', "$env:ProgramFiles\RPCS3\rpcs3.exe", (Join-Path $Work 'rpcs3\rpcs3.exe')) }
+        foreach ($c in $cands) { if (Test-Path $c) { $Rpcs3 = $c; break } }
     }
     if (-not $Rpcs3) { $Rpcs3 = Get-Rpcs3; $fresh = $true }
     # An RPCS3 already on the PC (the player's, or one an older build downloaded) may be too old.
@@ -401,8 +411,13 @@ if ($needElf -or $needEdat) {
     Copy-Item $elf (Join-Path $InDir 'EBOOT.ELF') -Force
     $plain = Join-Path $Dec 'tj.edat.unedat'
     if (-not (Test-Path $plain)) { Fail-Input 'RPCS3 did not decrypt tj.edat' }
-    if (-not (Test-Path -LiteralPath $edatBackup)) { Copy-Item -LiteralPath $edat $edatBackup }
-    Copy-Item $plain -Destination $edat -Force   # the runtime reads a plain tj.edat directly
+    if ($Launcher) {
+        New-Item -ItemType Directory -Force -Path (Split-Path $engineEdat) | Out-Null
+        Copy-Item $plain -Destination $engineEdat -Force   # read through TJ_EDAT_FILE (tj-edat-file.patch)
+    } else {
+        if (-not (Test-Path -LiteralPath $edatBackup)) { Copy-Item -LiteralPath $edat $edatBackup }
+        Copy-Item $plain -Destination $edat -Force   # the runtime reads a plain tj.edat directly
+    }
 }
 Copy-Item -LiteralPath (Join-Path $game.FullName 'PARAM.SFO') (Join-Path $InDir 'PARAM.SFO') -Force
 
