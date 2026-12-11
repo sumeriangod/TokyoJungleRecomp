@@ -1469,6 +1469,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
     SetEnvironmentVariableW(L"TJ_CONTROLS_FILE", controls);
     SetEnvironmentVariableW(L"TJ_STDOUT_FILE", out_log);
     SetEnvironmentVariableW(L"TJ_STDERR_FILE", err_log);
+    /* A RecompLauncher build leaves the decrypted tj.edat in engine\ instead of the
+     * player's game folder (tj-edat-file.patch reads it from there). */
+    wchar_t edat[MAXP];
+    join(edat, engine, L"tj.edat");
+    if (exists(edat)) SetEnvironmentVariableW(L"TJ_EDAT_FILE", edat);
 
     static const wchar_t* recommended[][2] = {
         { L"TJ_AUDIO_BUFFER_MS", L"60" },       { L"TJ_AUDIO_MMCSS", L"1" },
