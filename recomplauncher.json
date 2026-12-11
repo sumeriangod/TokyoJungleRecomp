@@ -9,18 +9,72 @@
       "label": "Your extracted Tokyo Jungle folder, North American (NPUA80523) or European (NPEA00275) PSN release, v1.00 without the update, with PARAM.SFO and USRDIR inside. Put its license (UP9000-NPUA80523_00-TOKYOJUNGLE00001.rap or EP9000-NPEA00275_00-00000020120613AR.rap) in that folder too; if you play it on RPCS3, it is in RPCS3's dev_hdd0\\home\\00000001\\exdata folder.",
       "formats": [{ "type": "folder" }],
       "check": { "file": "USRDIR/data/tj.edat", "ids": ["NPUA80523", "NPEA00275"] }
+    },
+    {
+      "id": "rap",
+      "label": "Your game's license (.rap), if it isn't in that folder",
+      "help": "UP9000-NPUA80523_00-TOKYOJUNGLE00001.rap or EP9000-NPEA00275_00-00000020120613AR.rap. Leave it out when it is in your game folder or in RPCS3's dev_hdd0\\home\\00000001\\exdata folder: the build finds it there.",
+      "role": "key",
+      "optional": true,
+      "formats": [{ "type": "file", "extensions": ["rap"] }]
     }
   ],
   "prepare": {
     "program": ["TokyoJungle.exe"],
-    "args": ["--prepare", "--game", "{input:game}"],
-    "label": "Building the game from your copy (5 to 30 minutes the first time)"
+    "args": ["--prepare", "--game={input:game}", "--rap={input:rap}"],
+    "label": "Building the game from your copy (5 to 30 minutes the first time)",
+    "done": ["{install}/engine/tokyojungle.exe", "{install}/engine/input/EBOOT.ELF", "{install}/engine/version.txt"]
   },
   "start": {
     "program": ["TokyoJungle.exe"],
-    "args": ["--game", "{input:game}"]
+    "args": ["--game={input:game}"]
   },
-  "saves": ["{install}/engine/savedata", "{install}/engine/controls.ini"],
+  "config": [
+    { "id": "main", "format": "ini", "file": [{ "path": "{install}/launcher.ini" }] }
+  ],
+  "settings": [
+    {
+      "id": "resolution",
+      "label": "Resolution",
+      "help": "720p is the PS3's own. 4K needs a 4K monitor and always plays full screen.",
+      "choices": [
+        { "label": "1280 \u00d7 720", "set": { "video/scale": "1" } },
+        { "label": "2560 \u00d7 1440", "set": { "video/scale": "2" } },
+        { "label": "3840 \u00d7 2160", "set": { "video/scale": "3" } }
+      ],
+      "defaults": { "video/scale": "1" }
+    },
+    {
+      "id": "display",
+      "label": "Display",
+      "choices": [
+        { "label": "Window", "set": { "video/fullscreen": "0" } },
+        { "label": "Full screen", "set": { "video/fullscreen": "1" } }
+      ],
+      "defaults": { "video/fullscreen": "0" }
+    },
+    {
+      "id": "fps",
+      "label": "FPS Counter",
+      "help": "Also in the game's Options (F1).",
+      "choices": [
+        { "label": "Off", "set": { "game/show_fps": "0" } },
+        { "label": "On", "set": { "game/show_fps": "1" } }
+      ],
+      "defaults": { "game/show_fps": "0" }
+    },
+    {
+      "id": "window",
+      "label": "Settings Window",
+      "help": "The game's own window before it starts. Hold Shift while starting to see it anyway.",
+      "choices": [
+        { "label": "Show", "set": { "launcher/dont_ask": "0" } },
+        { "label": "Skip", "set": { "launcher/dont_ask": "1" } }
+      ],
+      "defaults": { "launcher/dont_ask": "0" }
+    }
+  ],
+  "saves": ["{install}/engine/savedata", "{install}/engine/controls.ini", "{install}/launcher.ini"],
   "folders": {
     "saves": [{ "path": "{install}/engine/savedata" }],
     "logs": [{ "path": "{install}/logs" }],
