@@ -18,13 +18,15 @@
 #
 # The launcher adds -Game <folder> (the game folder, anywhere; the .rap may also sit in it
 # or next to it) and -Progress (prints "progress <0..1> <text>" lines for its setup screen
-# and RecompLauncher's).
+# and RecompLauncher's). From RecompLauncher it may add -Rap <file>, the license the player
+# picked; it is used before any other.
 param(
     [Parameter(Mandatory = $true)][string]$Root,
     [string]$Rpcs3 = '',        # existing rpcs3.exe; empty = auto-detect or download
     [switch]$Rebuild,           # regenerate and recompile even if the game is built
     [Alias('Game')][string]$GameFolder = '',  # the extracted game folder; empty = found in -Root
     [switch]$Progress,          # print progress lines for RecompLauncher
+    [Alias('Rap')][string]$RapFile = '',  # the game's .rap license, anywhere; empty = looked for as below
     [switch]$Bundled            # the release zip's tools\ (zig, Python, CMake, Ninja) and
                                 # source\ (this project, patched ps3recomp): no winget, no Git,
                                 # no Visual Studio
@@ -67,8 +69,9 @@ function Fail($text) {
     exit 1
 }
 # The player's copy is the problem, not the build: RecompLauncher shows its own message for it.
-function Fail-Input($text) {
-    if ($Progress) { Write-Host "wrong-input game $text" }
+# $id is the recomplauncher.json input it is about: game, or rap (the license).
+function Fail-Input($text, $id = 'game') {
+    if ($Progress) { Write-Host "wrong-input $id $text" }
     Fail $text
 }
 # Run a native command, log everything, stop on failure.
@@ -128,9 +131,16 @@ $env:TJ_REGION = $region   # read by the Python steps (scripts/tj_region.py)
 # The license: next to the launcher, else in the game folder or next to it; this release's by name
 # first, so a folder holding both licenses still works.
 $rapDirs = @($Root, $game.FullName, (Split-Path $game.FullName)) | Select-Object -Unique
+$rap = $null
+if ($RapFile) {
+    $rap = Get-Item -LiteralPath $RapFile -ErrorAction SilentlyContinue
+    if (-not $rap -or $rap.PSIsContainer) { Fail-Input "the license $RapFile was not found: pick $($release.Rap) again" 'rap' }
+}
+if (-not $rap) {
 $rap = @($release.Rap, '*.rap') | ForEach-Object { $filter = $_
     $rapDirs | ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter $filter -ErrorAction SilentlyContinue } } |
     Select-Object -First 1
+}
 # Else RPCS3's own copy: it keeps the licenses of the games it plays in dev_hdd0\home\<user>\exdata.
 # It is portable, so look where it is usually unpacked and where shortcuts named like it point
 # (the launcher's find_rap looks in the same places); this release's file by name only.
@@ -154,7 +164,7 @@ if (-not $rap) {
 }
 if (-not $rap) {
     Fail-Input ("the license is missing: put $($release.Rap) in $Root or in the game folder " +
-                "(RPCS3 keeps it in its dev_hdd0\home\00000001\exdata folder)")
+                "(RPCS3 keeps it in its dev_hdd0\home\00000001\exdata folder)") 'rap'
 }
 Write-Host "    game: $($game.Name) ($($release.Id))   license: $($rap.FullName)"
 
@@ -343,7 +353,9 @@ function Invoke-Decrypt($exe) {
     # A new RPCS3 writes no log on its first run unless log\ is already there.
     New-Item -ItemType Directory -Force -Path $exdata, (Join-Path (Split-Path $exe) 'log') | Out-Null
     # Not when the license came from this same RPCS3's exdata (a file cannot be copied over itself).
-    if ($rap.FullName -ne (Join-Path $exdata $rap.Name)) { Copy-Item -LiteralPath $rap.FullName -Destination $exdata -Force }
+    # A license picked with -Rap goes in under the name RPCS3 looks for, whatever its own name.
+    $rapName = if ($RapFile) { $release.Rap } else { $rap.Name }
+    if ($rap.FullName -ne (Join-Path $exdata $rapName)) { Copy-Item -LiteralPath $rap.FullName -Destination (Join-Path $exdata $rapName) -Force }
     Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $Dec '*')
     Copy-Item -LiteralPath (Join-Path $game.FullName 'USRDIR\EBOOT.BIN') -Destination $Dec
     if (Test-Path -LiteralPath $edatBackup) { Copy-Item -LiteralPath $edatBackup (Join-Path $Dec 'tj.edat') } else { Copy-Item -LiteralPath $edat $Dec }
@@ -380,7 +392,9 @@ if ($needElf -or $needEdat) {
         Invoke-Decrypt $Rpcs3 | Out-Null
     }
     $elf = Join-Path $Dec 'EBOOT.elf'
-    if (-not (Test-Path $elf)) { Fail-Input 'RPCS3 did not decrypt the EBOOT (is the .rap this game''s license?)' }
+    if (-not (Test-Path $elf)) {
+        Fail-Input 'RPCS3 did not decrypt the EBOOT (is the .rap this game''s license?)' $(if ($RapFile) { 'rap' } else { 'game' })
+    }
     if ((Get-FileHash $elf -Algorithm SHA256).Hash -ne $release.ElfSha) {
         Fail-Input "the decrypted EBOOT is not the supported one: only $($release.Id) v1.00 without updates works"
     }
@@ -446,6 +460,11 @@ if ($Rebuild -or $stale -or -not (Test-Path $Exe)) {
 if (-not (Test-Path $Exe)) { Fail 'the compile did not produce tokyojungle.exe' }
 Set-Content -LiteralPath $BuiltMark -Value $BuildStamp -Encoding ASCII
 
+# Under RecompLauncher, TokyoJungle.exe is the release's own launcher, built from this same
+# commit: it is kept as it is, so the build never replaces the program players start.
+$launcherDest = Join-Path $Root 'TokyoJungle.exe'
+$keepLauncher = $env:RECOMPLAUNCHER -eq '1' -and (Test-Path -LiteralPath $launcherDest)
+if (-not $keepLauncher) {
 Say 'Compiling the launcher' 0.96
 $launcherSrc = Join-Path $Repo 'tools\launcher\launcher.c'
 $launcherExe = Join-Path $Work 'TokyoJungle.exe'
@@ -458,6 +477,7 @@ if ($Bundled) {
     Run 'launcher icon' { llvm-rc /no-preprocess "/FO$Work\launcher.res" (Join-Path $Repo 'tools\launcher\launcher.rc') }
     Run 'launcher' { clang-cl /O2 /nologo /MT /utf-8 -D_CRT_SECURE_NO_WARNINGS "-DTJ_COMMIT=$($Head.Trim())" $launcherSrc "/Fe:$launcherExe" "/Fo:$Work\launcher.obj" /link "$Work\launcher.res" /SUBSYSTEM:WINDOWS user32.lib gdi32.lib comctl32.lib dwmapi.lib shell32.lib ole32.lib windowscodecs.lib uuid.lib }
 }
+}
 Pop-Location
 
 # --- 5. Assemble ---------------------------------------------------------------------------
@@ -469,12 +489,13 @@ Copy-Item $ffmpeg $Engine -Force
 Copy-Item (Join-Path $InDir 'EBOOT.ELF'), (Join-Path $InDir 'PARAM.SFO') (Join-Path $Engine 'input') -Force
 if (-not (Test-Path (Join-Path $Engine 'controls.ini'))) { Copy-Item (Join-Path $Repo 'controls.ini') $Engine }
 Set-Content -LiteralPath (Join-Path $Engine 'version.txt') -Value $Head.Trim() -Encoding ASCII
-$launcherDest = Join-Path $Root 'TokyoJungle.exe'
-try { Copy-Item $launcherExe $launcherDest -Force -ErrorAction Stop }
-catch {
-    # TokyoJungle.exe --prepare is running this build: a running exe can be renamed, not replaced.
-    Move-Item -LiteralPath $launcherDest "$launcherDest.old" -Force
-    Copy-Item $launcherExe $launcherDest -Force
+if (-not $keepLauncher) {
+    try { Copy-Item $launcherExe $launcherDest -Force -ErrorAction Stop }
+    catch {
+        # TokyoJungle.exe --prepare is running this build: a running exe can be renamed, not replaced.
+        Move-Item -LiteralPath $launcherDest "$launcherDest.old" -Force
+        Copy-Item $launcherExe $launcherDest -Force
+    }
 }
 $ini = Join-Path $Root 'launcher.ini'
 if ($GameFolder) {
