@@ -1,7 +1,7 @@
 # Tokyo Jungle Recomp -- release zip for GitHub Releases and RecompLauncher.
 #
 #   powershell -File scripts\make_release.ps1 -Version v0.2.0 -Zig <dir> -Python <dir> `
-#       -Packages <site-packages> -CMake <dir> -Ninja <ninja.exe> [-FFmpeg <ffmpeg.exe>]
+#       -Packages <site-packages> -CMake <dir> -Ninja <ninja.exe> -FFmpeg <ffmpeg.exe>
 #
 # Makes dist\TokyoJungle-Recomp-<version>-Windows-x64.zip with, at the top:
 #   TokyoJungle.exe        the launcher (compiled here with zig, TJ_COMMIT = this commit)
@@ -12,7 +12,8 @@
 #   tools\python\          a portable CPython 3.12, requirements.txt's packages in Lib\site-packages
 #   tools\cmake\           cmake.exe and its modules
 #   tools\ninja.exe        with its license, tools\ninja-COPYING.txt (scripts\ninja-COPYING.txt)
-#   tools\ffmpeg.exe       only with -FFmpeg (else the build finds or installs FFmpeg)
+#   tools\ffmpeg.exe       FFmpeg for the movies (RecompLauncher builds install nothing, so the
+#                          zip must bring it)
 # The launcher builds the game with these (scripts\tj_build_all.ps1 -Bundled): no winget,
 # no Git, no Visual Studio. No game data: the game is built from the player's own copy.
 # -Test takes the working tree instead of the commit and skips the committed/pushed checks.
@@ -23,7 +24,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Packages,  # a cp312 site-packages with requirements.txt
     [Parameter(Mandatory = $true)][string]$CMake,     # CMake's folder (bin\cmake.exe, share\cmake-*)
     [Parameter(Mandatory = $true)][string]$Ninja,     # ninja.exe
-    [string]$FFmpeg = '',
+    [Parameter(Mandatory = $true)][string]$FFmpeg,    # ffmpeg.exe (the movies)
     [string]$Ps3recomp = '',                          # a ps3recomp Git clone; default ..\ps3recomp
     [switch]$Test
 )
