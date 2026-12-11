@@ -1,6 +1,6 @@
 # Tokyo Jungle Recomp
 
-<p align="center"><a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a></p>
+<p align="center"><a href="https://recomplauncher.com/game/tokyojunglerecomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a></p>
 
 A native Windows port of **Tokyo Jungle** (PS3, 2012), made by **static recompilation** with
 [ps3recomp](https://github.com/sp00nznet/ps3recomp). The game's PowerPC code (PPU) and its 18 SPU
