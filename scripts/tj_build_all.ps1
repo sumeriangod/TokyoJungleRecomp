@@ -32,6 +32,9 @@ param(
                                 # no Visual Studio
 )
 $ErrorActionPreference = 'Continue'
+# Python's text in UTF-8 whatever Windows' language: with Japanese Windows (cp932) its print of
+# a "—" stopped the build.
+$env:PYTHONUTF8 = '1'
 $Root = (Resolve-Path -LiteralPath $Root).ProviderPath
 $Repo = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).ProviderPath
 $Work = Join-Path $Root '.build'
@@ -349,7 +352,8 @@ function Get-Rpcs3 {
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     # Windows' own tar opens this .7z only on recent builds; older Windows 10
     # fails with "LZMA codec is unsupported". Then use 7-Zip (installed if missing).
-    & tar.exe -xf $archive -C $dir *>&1 | ForEach-Object { "$_" } | Add-Content -LiteralPath $Log
+    # Windows' own by its full path: a tar from MSYS2 or Git earlier in PATH reads "D:" as a host.
+    & (Join-Path $env:SystemRoot 'System32\tar.exe') -xf $archive -C $dir *>&1 | ForEach-Object { "$_" } | Add-Content -LiteralPath $Log
     if ($LASTEXITCODE -or -not (Test-Path (Join-Path $dir 'rpcs3.exe'))) {
         $sevenZip = Find-7Zip
         if (-not $sevenZip) { Winget-Install '7zip.7zip' @(); $sevenZip = Find-7Zip }
