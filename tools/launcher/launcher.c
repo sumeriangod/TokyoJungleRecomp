@@ -26,9 +26,13 @@
  *   --rebuild         builds again from scratch (the setup screen, then -Rebuild)
  *
  * For RecompLauncher (recomplauncher.json), only used when passed:
- *   --game <folder>   the extracted game folder, anywhere (instead of [paths] game=)
+ *   --game <folder>   the extracted game folder, anywhere (instead of [paths] game=);
+ *                     also --game=<folder>
+ *   --rap=<file>      the game's .rap license, anywhere (the build's first choice)
  *   --prepare         runs the build on that folder with no window and passes its
- *                     "progress 0.4 Text" lines through on stdout
+ *                     "progress 0.4 Text" lines through on stdout; when engine\ is already
+ *                     built from this version and that folder, prints
+ *                     "progress 1 Already built" and builds nothing
  */
 #define WIN32_LEAN_AND_MEAN
 #ifndef UNICODE            /* zig's -municode defines them already */
@@ -106,6 +110,7 @@ static int g_rebuild;                /* --rebuild: regenerate and recompile ever
 static wchar_t g_game[MAXP];         /* the chosen game folder, "" if none */
 static const wchar_t* g_release;     /* L"NPUA80523" / L"NPEA00275"; NULL: g_game isn't one */
 static wchar_t g_rap[MAXP];          /* the license found for it, "" if none */
+static const wchar_t* g_arg_rap;     /* --rap=<file>, passed on to the build; NULL if not given */
 static HANDLE g_build_job;           /* the build and everything it starts: closing it stops them */
 static int g_building, g_build_ok, g_build_failed;
 static double g_build_frac;
@@ -129,7 +134,7 @@ static const char g_commit[] = "";
  * script with the zip's tools\ (-Bundled). Otherwise: Git, this launcher's version of the
  * project in .build\tokyojungle, then its build script. Written to .build\setup.ps1 and run. */
 static const char k_setup_ps1[] =
-    "param([string]$Root, [string]$Game = '', [string]$Commit = '', [switch]$Rebuild)\r\n"
+    "param([string]$Root, [string]$Game = '', [string]$Commit = '', [switch]$Rebuild, [string]$Rap = '')\r\n"
     "$ErrorActionPreference = 'Continue'\r\n"
     "$src = Join-Path $Root '.build\\tokyojungle'\r\n"
     "$log = Join-Path $Root 'build.log'\r\n"
@@ -138,6 +143,7 @@ static const char k_setup_ps1[] =
     "if (Test-Path -LiteralPath $bundled) {\r\n"
     "    $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $bundled, '-Root', $Root, '-Progress', '-Bundled')\r\n"
     "    if ($Game) { $a += @('-Game', $Game) }\r\n"
+    "    if ($Rap) { $a += @('-Rap', $Rap) }\r\n"
     "    if ($Rebuild) { $a += '-Rebuild' }\r\n"
     "    & powershell.exe @a\r\n"
     "    exit $LASTEXITCODE\r\n"
@@ -156,6 +162,7 @@ static const char k_setup_ps1[] =
     "}\r\n"
     "function Log-Run([scriptblock]$cmd) { & $cmd *>&1 | ForEach-Object { \"$_\" } | Add-Content -LiteralPath $log }\r\n"
     "$git = Find-Git\r\n"
+    "if (-not $git -and $env:RECOMPLAUNCHER -eq '1') { Stop-Setup 'Git is missing: install it from git-scm.com, then set up again' }\r\n"
     "if (-not $git) {\r\n"
     "    Write-Host 'progress 0 Installing Git'\r\n"
     "    Log-Run { winget install -e --id Git.Git --silent --accept-package-agreements --accept-source-agreements --disable-interactivity }\r\n"
@@ -178,6 +185,7 @@ static const char k_setup_ps1[] =
     "$a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $src 'scripts\\tj_build_all.ps1'),\r\n"
     "       '-Root', $Root, '-Progress')\r\n"
     "if ($Game) { $a += @('-Game', $Game) }\r\n"
+    "if ($Rap) { $a += @('-Rap', $Rap) }\r\n"
     "if ($Rebuild) { $a += '-Rebuild' }\r\n"
     "& powershell.exe @a\r\n"
     "exit $LASTEXITCODE\r\n";
@@ -876,9 +884,11 @@ static int build_command(wchar_t* cmd, size_t n, const wchar_t* game) {
     CloseHandle(f);
     if (!ok) return 0;
     const int g = game && game[0];
-    swprintf(cmd, n, L"powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"%ls\" -Root \"%ls\"%ls%ls%ls%hs%hs%ls",
+    const int r = g_arg_rap && g_arg_rap[0];
+    swprintf(cmd, n, L"powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"%ls\" -Root \"%ls\"%ls%ls%ls%hs%hs%ls%ls%ls%ls",
              script, g_base, g ? L" -Game \"" : L"", g ? game : L"", g ? L"\"" : L"",
-             g_commit[0] ? " -Commit " : "", g_commit, g_rebuild ? L" -Rebuild" : L"");
+             g_commit[0] ? " -Commit " : "", g_commit, g_rebuild ? L" -Rebuild" : L"",
+             r ? L" -Rap \"" : L"", r ? g_arg_rap : L"", r ? L"\"" : L"");
     return 1;
 }
 
@@ -1252,6 +1262,40 @@ static int show_settings(HINSTANCE inst) {
 /* Runs the build on the game folder, without a window. Its output (with
  * tj_build_all.ps1's "progress" lines) goes to our stdout, which RecompLauncher
  * reads. Returns the build's exit code. */
+/* Whether two small files (PARAM.SFO) have the same bytes. */
+static int same_file(const wchar_t* a, const wchar_t* b) {
+    static char da[65536], db[65536];
+    DWORD na = 0, nb = 0;
+    HANDLE fa = CreateFileW(a, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (fa == INVALID_HANDLE_VALUE) return 0;
+    HANDLE fb = CreateFileW(b, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (fb == INVALID_HANDLE_VALUE) { CloseHandle(fa); return 0; }
+    const BOOL ok = ReadFile(fa, da, sizeof da, &na, NULL) && ReadFile(fb, db, sizeof db, &nb, NULL);
+    CloseHandle(fa);
+    CloseHandle(fb);
+    return ok && na == nb && na < sizeof da && !memcmp(da, db, na);
+}
+
+/* Whether --prepare has nothing to do: engine\ is complete (with the decrypted tj.edat a
+ * RecompLauncher build leaves there), built from this launcher's commit and (with a game
+ * folder) from that folder's release. Only for a launcher that knows its commit (the
+ * release's). */
+static int already_built(const wchar_t* game) {
+    if (!g_commit[0] || g_rebuild) return 0;
+    wchar_t engine[MAXP], p[MAXP], q[MAXP];
+    join(engine, g_base, L"engine");
+    const wchar_t* need[] = { L"tokyojungle.exe", L"input\\EBOOT.ELF", L"input\\PARAM.SFO", L"tj.edat" };
+    for (size_t i = 0; i < sizeof need / sizeof need[0]; i++) {
+        join(p, engine, need[i]);
+        if (!exists(p)) return 0;
+    }
+    if (!engine_current(engine)) return 0;
+    if (!game || !game[0]) return 1;
+    join(p, game, L"PARAM.SFO");
+    join(q, engine, L"input\\PARAM.SFO");
+    return same_file(p, q);                  /* else another release, or another copy of the game */
+}
+
 static int prepare(const wchar_t* game) {
     HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
     HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
@@ -1260,6 +1304,12 @@ static int prepare(const wchar_t* game) {
         wcsncpy(g, game, MAXP - 1);
         g[MAXP - 1] = 0;
         strip_trailing_slashes(g);  /* "C:\x\" would end the quoted argument early */
+    }
+    if (already_built(g)) {
+        static const char msg[] = "progress 1 Already built\n";
+        DWORD n;
+        if (out && out != INVALID_HANDLE_VALUE) WriteFile(out, msg, sizeof msg - 1, &n, NULL);
+        return 0;
     }
     wchar_t cmd[4 * MAXP];
     if (!build_command(cmd, 4 * MAXP, g)) {
@@ -1315,6 +1365,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
     for (int i = 1; i < __argc; i++) {
         const wchar_t* a = __wargv[i];
         if (!_wcsicmp(a, L"--game") && i + 1 < __argc) arg_game = __wargv[++i];
+        else if (!_wcsnicmp(a, L"--game=", 7)) arg_game = a + 7;
+        else if (!_wcsnicmp(a, L"--rap=", 6)) g_arg_rap = a + 6;
         else if (!_wcsicmp(a, L"--prepare")) arg_prepare = 1;
         else if (!_wcsicmp(a, L"--rebuild")) g_rebuild = 1;
         else if (wcsstr(a, L"-play")) arg_play = 1;
@@ -1416,6 +1468,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show) {
     SetEnvironmentVariableW(L"TJ_CONTROLS_FILE", controls);
     SetEnvironmentVariableW(L"TJ_STDOUT_FILE", out_log);
     SetEnvironmentVariableW(L"TJ_STDERR_FILE", err_log);
+    /* A RecompLauncher build leaves the decrypted tj.edat in engine\ instead of the
+     * player's game folder (tj-edat-file.patch reads it from there). */
+    wchar_t edat[MAXP];
+    join(edat, engine, L"tj.edat");
+    if (exists(edat)) SetEnvironmentVariableW(L"TJ_EDAT_FILE", edat);
 
     static const wchar_t* recommended[][2] = {
         { L"TJ_AUDIO_BUFFER_MS", L"60" },       { L"TJ_AUDIO_MMCSS", L"1" },

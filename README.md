@@ -1,6 +1,6 @@
 # Tokyo Jungle Recomp
 
-<p align="center"><a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a></p>
+<p align="center"><a href="https://recomplauncher.com/game/tokyojunglerecomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a></p>
 
 A native Windows port of **Tokyo Jungle** (PS3, 2012), made by **static recompilation** with
 [ps3recomp](https://github.com/sp00nznet/ps3recomp). The game's PowerPC code (PPU) and its 18 SPU
@@ -261,6 +261,9 @@ newer ps3recomp tools and steps than they listed. This project scripts all of it
   for the renderer. If SMAA cannot start, the game falls back to FXAA.
 - Quit to desktop: `patches/ps3recomp/tj-quit.patch` adds it to the Options page. It asks for a
   second press, then closes the window like Alt+F4.
+- Decrypted tj.edat elsewhere: `patches/ps3recomp/tj-edat-file.patch` reads the game's `tj.edat` from
+  `TJ_EDAT_FILE` when it is set. The launcher sets it to `engine\tj.edat` when a RecompLauncher build
+  left it there, so that build never writes into the player's game folder.
 
 </details>
 
@@ -284,6 +287,7 @@ git apply ../tokyojungle/patches/ps3recomp/tj-zig.patch
 git apply ../tokyojungle/patches/ps3recomp/tj-options.patch
 git apply ../tokyojungle/patches/ps3recomp/tj-smaa.patch
 git apply ../tokyojungle/patches/ps3recomp/tj-quit.patch
+git apply ../tokyojungle/patches/ps3recomp/tj-edat-file.patch
 cd ../tokyojungle
 pip install -r requirements.txt
 cp /path/to/EBOOT.ELF /path/to/PARAM.SFO input/
