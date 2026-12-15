@@ -70,13 +70,15 @@ log: `build.log` for the build, the files that **Logs** opens for the game.
 <summary><b>What the build does</b></summary>
 
 1. Uses the tools that come in the zip (`tools\`): the [zig](https://ziglang.org) C/C++ compiler,
-   Python, CMake and Ninja. Nothing is installed and no administrator permission is needed; only
-   FFmpeg (for the movies) is installed with `winget` if your PC doesn't have it.
+   Python, CMake, Ninja and FFmpeg (for the movies). Nothing is installed and no administrator
+   permission is needed.
 2. Takes this project and ps3recomp (at the commit this port was made for, with the port's
    patches) from the zip's `source\`.
 3. Decrypts `EBOOT.BIN` and `tj.edat` with **your** `.rap` through RPCS3. An existing RPCS3 install
    is used if found; otherwise, or if it can't decrypt them, the latest portable build is downloaded
    from the [official RPCS3 releases](https://github.com/RPCS3/rpcs3-binaries-win) and checked by SHA-256.
+   From RecompLauncher only that downloaded copy is used, and the decrypted `tj.edat` goes in
+   `engine\`: your game folder isn't changed.
    The decrypted EBOOT must match the tested one byte for byte
    ([hashes](docs/GAME_INPUT_HASHES.md)).
 4. Recompiles the PS3 code (PPU) and the 18 SPU programs to C, then compiles everything.
