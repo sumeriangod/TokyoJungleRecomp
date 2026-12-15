@@ -76,9 +76,14 @@ function Run($what, [scriptblock]$cmd) {
     & $cmd *>&1 | ForEach-Object { "$_" } | Add-Content -LiteralPath $Log
     if ($LASTEXITCODE) { Fail "$what (exit code $LASTEXITCODE)" }
 }
+# Adds what installers put in Windows' PATH. It keeps the folders this build put in front (the zip's
+# CMake, Ninja and zig): replacing PATH lost them, and the build then needed CMake installed.
 function Refresh-Path {
-    $env:PATH = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' +
-                [Environment]::GetEnvironmentVariable('Path', 'User')
+    $have = $env:PATH -split ';'
+    $new = ([Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' +
+            [Environment]::GetEnvironmentVariable('Path', 'User')) -split ';' |
+        Where-Object { $_ -and $have -notcontains $_ }
+    $env:PATH = (@($have) + @($new)) -join ';'
 }
 function Winget-Install($id, $extra) {
     Say "Installing $id (winget)"
