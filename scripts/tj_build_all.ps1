@@ -471,6 +471,12 @@ if ($Rebuild -or $stale -or -not (Test-Path $Exe)) {
     Run 'tj_lift_spu.py' { & $py scripts\tj_lift_spu.py }
     Run 'fuse_spu_loops.py' { & $py -I scripts\fuse_spu_loops.py --apply }
     Say 'Compiling the game -- 5 to 30 minutes' 0.4
+    # CMake refuses a build folder made at another path: the player moved or renamed the folder.
+    $cache = Join-Path $Repo "$BuildDir\CMakeCache.txt"
+    $madeHere = "^CMAKE_HOME_DIRECTORY:INTERNAL=$([regex]::Escape($Repo.Replace('\', '/')))$"
+    if ((Test-Path -LiteralPath $cache) -and -not (Select-String -LiteralPath $cache -Pattern $madeHere -Encoding UTF8 -Quiet)) {
+        Remove-Item -LiteralPath (Split-Path $cache) -Recurse -Force
+    }
     $jobs = @()
     if ($Bundled) {
         Run 'cmake configure' { cmake -B $BuildDir -G Ninja -DCMAKE_BUILD_TYPE=Release `
