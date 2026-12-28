@@ -105,11 +105,26 @@ opens a window before the game, with your copy's own `PIC1.PNG` art on top:
 | **Skip the intro** | Goes straight to the title screen, without the logos and the title animation. Also in the game's Options (**F1**). |
 | **Start the game directly next time** | Skips the window. Hold **Shift** while opening it to see the window again. |
 | **Saves** · **Logs** | Open the saves folder (`engine\savedata`) and the logs of the last session (`logs\`). |
+| **DLC** | Adds DLC you own to the game. See [DLC](#dlc). |
 
 Enter plays, Esc quits, Tab moves between the buttons.
 
 Command line (handy for Steam shortcuts): `-play` uses the saved choice, `-2k` forces 2560×1440,
 `-4k` forces 3840×2160 full screen (on a 4K monitor), `-fullscreen` forces full screen.
+
+### DLC
+
+The game's DLC animals and items work if you have them: press **DLC** in the launcher and pick the
+`.pkg` files (several at once is fine). Each one needs **its own license** next to it: the `.rap` with
+the DLC's name, such as `UP9000-NPUA80523_00-DLC1000000000080.rap`. The launcher decrypts them with
+RPCS3, as the build does with the game, and puts them in `engine\dlc`; your game folder isn't changed
+and nothing is recompiled. You only need to do this once. A North American DLC works in the European
+game too.
+
+The animals added show up without a padlock in Survival. Tested with one DLC, Homo Erectus: the other
+20 go through the same check in the game's code. To take a DLC out, delete its file from `engine\dlc`.
+
+With RecompLauncher, hold **Shift** while starting the game to see the window with the **DLC** button.
 
 ### Resolution and smoothing
 
@@ -185,6 +200,7 @@ set to PS3 always keeps the original ones. The pause menu's own Controls page st
 | "has no USRDIR\EBOOT.BIN and PARAM.SFO" | Choose the extracted game folder itself, the one with `PARAM.SFO` and `USRDIR` inside. |
 | "RPCS3 did not decrypt the EBOOT" | The `.rap` isn't this copy's license (`UP9000-NPUA80523_00-TOKYOJUNGLE00001` or `EP9000-NPEA00275_00-00000020120613AR`). |
 | "the decrypted EBOOT is not the supported one" | A different game version: only v1.00 of `NPUA80523` or `NPEA00275` is supported, without the 1.01 update. |
+| "needs its license" when adding a DLC | Put the `.rap` it names in the same folder as the `.pkg`. If you play on RPCS3, it is in RPCS3's `dev_hdd0\home\00000001\exdata` folder. |
 | Movies are skipped | `engine\ffmpeg.exe` is missing; build again with `TokyoJungle.exe --rebuild`. |
 | The controller does nothing | Click the game window once (input only goes to the focused window). |
 | Anything else | Logs of the last session are in `logs\stdout.log` and `logs\stderr.log`; [open an issue](https://github.com/sumeriangod/TokyoJungleRecomp/issues/new/choose) with them. |

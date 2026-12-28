@@ -2,7 +2,7 @@ diff --git a/runtime/ppu/ppu_fs.cpp b/runtime/ppu/ppu_fs.cpp
 index 60be573c..9314c420 100644
 --- a/runtime/ppu/ppu_fs.cpp
 +++ b/runtime/ppu/ppu_fs.cpp
-@@ -125,6 +125,20 @@ extern "C" void ps3_vfs_ps3game_fallback(char* path, size_t cap);
+@@ -125,6 +125,32 @@ extern "C" void ps3_vfs_ps3game_fallback(char* path, size_t cap);
  static void host_path(char* out, size_t cap, const char* guest)
  {
      const char* rel = guest;
@@ -19,6 +19,18 @@ index 60be573c..9314c420 100644
 +            for (char* p = out; *p; p++) if (*p == '\\') *p = '/';
 +            return;
 +        }
++    }
++    /* TJ_DLC_DIR: the player's DLC, decrypted by the launcher's DLC button (engine\dlc).
++     * One that isn't there is looked for in the game folder, as usual. */
++    static const char* dlc_dir = nullptr; static int dlc_init = 0;
++    if (!dlc_init) { dlc_dir = getenv("TJ_DLC_DIR"); dlc_init = 1; }
++    static const char dlc_folder[] = "/USRDIR/data/dlc/";
++    const char* dlc = dlc_dir && *dlc_dir ? strstr(guest, dlc_folder) : nullptr;
++    if (dlc) {
++        snprintf(out, cap, "%s/%s", dlc_dir, dlc + sizeof(dlc_folder) - 1);
++        for (char* p = out; *p; p++) if (*p == '\\') *p = '/';
++        struct stat st;
++        if (stat(out, &st) == 0) return;
 +    }
      /* A package-style game root contains PARAM.SFO and USRDIR directly, while
       * guest paths still name /dev_hdd0/game/<title>/... . Allow a boot harness

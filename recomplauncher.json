@@ -76,7 +76,7 @@
     {
       "id": "window",
       "label": "Settings Window",
-      "help": "The game's own window before it starts. Hold Shift while starting to see it anyway.",
+      "help": "The game's own window before it starts, where you can add DLC. Hold Shift while starting to see it anyway.",
       "choices": [
         { "label": "Show", "set": { "launcher/dont_ask": "0" } },
         { "label": "Skip", "set": { "launcher/dont_ask": "1" } }
