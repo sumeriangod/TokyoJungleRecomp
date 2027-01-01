@@ -2844,6 +2844,11 @@ int main(int argc, char* argv[])
         extern int tj_rsx_reference_main(const char*);
         return tj_rsx_reference_main(argv[2]);
     }
+    {   /* before the game reads its save, and the first two rows of the Options page */
+        extern void tj_photo_register(), tj_backup_init();
+        tj_photo_register();
+        tj_backup_init();
+    }
 #ifdef _WIN32
     if (!IsProcessorFeaturePresent(PF_SSSE3_INSTRUCTIONS_AVAILABLE)) {
         fprintf(stderr, "[TJ] ERROR: this build requires an SSSE3-capable CPU\n");

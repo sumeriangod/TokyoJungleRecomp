@@ -348,6 +348,46 @@ FONT_QUEUE_POLL_SITE = (
     ))
 
 
+# One-block hooks without anything special (after kannibalk1w1's port, MIT).
+EXTRA_SITES = (
+    # The camera of a window that is not 16:9, and photo mode's zoom (src/tj_photo.cpp):
+    # r29 = camera, f0 and f1 = its scale across and up.
+    ("001F51D0", b"ctx->fpr[0] = ppu_fp_single(ppu_fdiv(ctx->fpr[1], ctx->fpr[29]));", False,
+     "tj-camera-shape", (
+         "        { extern void tj_camera_shape(uint32_t, double*, double*);",
+         "          tj_camera_shape((uint32_t)ctx->gpr[29], &ctx->fpr[0], &ctx->fpr[1]); }",
+     )),
+    # Photo mode: the developers' free camera (state 14) gets our steering in place of its own.
+    ("000CF218", b"vm_write64(ctx->gpr[1] + -0x1C0, ctx->gpr[1]); ctx->gpr[1] += -0x1C0;", True,
+     "tj-photo-frame", (
+         "        { extern void tj_photo_frame(); tj_photo_frame(); return; }",
+     )),
+    # The RESULT screen after a run offers to send the score to the old online ranking and asks to
+    # sign in to PlayStation Network first. That service is gone here. func_00115CAC runs the offer:
+    # step 0xA asks, and "No" goes to step 0x6E, which finishes the screen. Answer "No" for the
+    # player. The score itself is saved before.
+    ("00115CAC", b"ctx->gpr[10] = vm_read32(ctx->gpr[3] + 0x39A8);", False,
+     "tj-no-ranking-offer", (
+         "        if ((uint32_t)ctx->gpr[10] == 0xA) ctx->gpr[10] = 0x6E;",
+     )),
+)
+
+
+def patch_extra_sites_file(path):
+    """Insert the EXTRA_SITES hooks this file holds; returns their markers."""
+    with open(path, "rb") as src:
+        original = src.read()
+    data, found = original, set()
+    for site in EXTRA_SITES:
+        data, hit = patch_hook_site(data, *site)
+        if hit:
+            found.add(site[3])
+    if data != original:
+        with open(path, "wb") as dst:
+            dst.write(data)
+    return found
+
+
 def patch_font_queue_file(path):
     """Insert the text-worker requeue check in func_001C0540."""
     with open(path, "rb") as src:
@@ -871,10 +911,11 @@ def main():
             done.add(PROMPT_TEXT_MARK)
         if patch_font_queue_file(path):
             done.add(FONT_QUEUE_MARK)
+        done |= patch_extra_sites_file(path)
     want = set(CRT_SKIPS) | set(HEAP_PATCHES) | set(VRFIZ_PATCHES) | set(GEOMETRY_PRODUCER_SITES) | {TASK_WAKE_ADDR, TASK_SIGNAL_ADDR, COMPLETION_WAIT_ADDR, SCENE_STATE_ADDR,
         FADE_STATE_ADDR, NO_MEDIA_COMPLETE_ADDR, TITLE_STATE_ADDR,
         TITLE_GATE_SCENE_KEY, TITLE_GATE_INPUT_KEY, MAIN_MENU_GATE_KEY, MLAA_SKIP_ADDR,
-        PROMPT_TEXT_MARK, FONT_QUEUE_MARK}
+        PROMPT_TEXT_MARK, FONT_QUEUE_MARK} | {site[3] for site in EXTRA_SITES}
     print("post_lift: %d/%d patches; vector-minmax-be %d patches" %
           (len(done), len(want), vector_minmax_changed))
     print("post_lift: vector-compare-record %d patches" % vector_compare_changed)

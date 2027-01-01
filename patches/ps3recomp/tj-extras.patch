@@ -1,0 +1,697 @@
+diff --git a/libs/input/cellPad.c b/libs/input/cellPad.c
+index aacec4a..be0bb79 100644
+--- a/libs/input/cellPad.c
++++ b/libs/input/cellPad.c
+@@ -687,7 +687,7 @@ static void pad_prompt_note_xinput(int port, const XINPUT_GAMEPAD* gp)
+     s_prompt_xi_prev[port] = active;
+     /* Same rule as the keyboard: a pad touched while another window is in
+      * front (or during a hidden run) does not change the prompts. */
+-    if (edge && pad_prompt_enabled() && pad_prompt_window_in_front())
++    if (edge && pad_prompt_window_in_front())
+         pad_prompt_set_device(1);
+ }
+ 
+@@ -866,7 +866,7 @@ static u8 pad_xi_trigger_value(unsigned bind, const XINPUT_GAMEPAD* gp, int pres
+ #define PAD_OVL_COL_PAD 3              /* columns 0-2 keys, 3 controller */
+ #define PAD_OVL_PAGE_CONTROLS 0
+ #define PAD_OVL_PAGE_OPTIONS  1
+-#define PAD_OVL_MAX_OPTIONS   8
++#define PAD_OVL_MAX_OPTIONS   10
+ 
+ typedef struct PadOvlOption {
+     const char* label;
+@@ -1034,6 +1034,41 @@ static void pad_ovl_block_input(void)
+ int cellPad_overlay_is_open(void) { return s_ovl_open != 0; }
+ int cellPad_overlay_capturing(void) { return s_ovl_open && s_ovl_capture; }
+ 
++/* Photo mode (the port's src/tj_photo.cpp): while the host has taken the pad, the game sees
++ * nobody touching it and cellPad_taken() gives what player one does, keys and bindings included. */
++static volatile LONG s_pad_taken;
++static PadHostState  s_taken;
++void cellPad_take(int on)
++{
++    pad_state_lock();
++    memset(&s_taken, 0, sizeof s_taken);
++    s_taken.analog_lx = s_taken.analog_ly = s_taken.analog_rx = s_taken.analog_ry = 128;
++    pad_ovl_hold_all();            /* what is held now counts for nobody until it is released */
++    InterlockedExchange(&s_pad_taken, on != 0);
++    pad_state_unlock();
++}
++/* axes: left x, y, right x, y (128 = centre). Returns the CELL_PAD_CTRL_* buttons. */
++u32 cellPad_taken(u8 axes[4])
++{
++    pad_state_lock();
++    axes[0] = s_taken.analog_lx; axes[1] = s_taken.analog_ly;
++    axes[2] = s_taken.analog_rx; axes[3] = s_taken.analog_ry;
++    const u32 buttons = s_taken.buttons;
++    pad_state_unlock();
++    return buttons;
++}
++static void pad_take_input(PadHostState* p, u32 port_no)
++{
++    if (!s_pad_taken) return;
++    pad_state_lock();
++    if (port_no == 0) s_taken = *p;
++    pad_state_unlock();
++    const int connected = p->connected;
++    memset(p, 0, sizeof *p);
++    p->connected = connected;
++    p->analog_lx = p->analog_ly = p->analog_rx = p->analog_ry = 128;
++}
++
+ /* Game options for the Options page. Call before the window opens (startup);
+  * label/help/values must stay valid for the whole run. Returns the option's
+  * index, or -1 when it was rejected. count 1 makes an action (like quitting):
+@@ -1056,6 +1091,14 @@ int cellPad_overlay_register_option(const char* label, const char* help,
+     return (int)n;
+ }
+ 
++/* The number of values of a registered option changed (its texts belong to the host). */
++void cellPad_overlay_option_count(int index, int count)
++{
++    if (index < 0 || index >= (int)s_ovl_opt_count || count < 2) return;
++    s_ovl_opts[index].count = count;
++    pad_ovl_changed();
++}
++
+ static void pad_ovl_open_at(int col)
+ {
+     pad_state_lock();
+@@ -1493,6 +1536,50 @@ static void pad_ovl_draw_controls(HDC dc, int w, int h, HFONT f_title, HFONT f_h
+         pad_ovl_text(dc, f_small, accent, 32, foot_y + 22, (int)w - 64, 22, s_ovl_status, DT_LEFT);
+ }
+ 
++/* An option's help: {triangle}, {l1}... (s_pad_acts), {lstick} and {rstick} become the keys bound to
++ * them, or the names on the controller when that was used last. */
++static void pad_ovl_help(char* out, int size, const char* help)
++{
++    int keys[PAD_ACT_COUNT][PAD_KEYS_PER_ACT];
++    unsigned xi[PAD_ACT_RIGHT + 1];
++    pad_state_lock();
++    memcpy(keys, s_pad_keys, sizeof(keys));
++    memcpy(xi, s_pad_xi, sizeof(xi));
++    pad_state_unlock();
++    const int keyboard = s_prompt_device == 0;
++    for (int n = 0; n < size; ) {
++        const char* end = *help == '{' ? strchr(help, '}') : NULL;
++        if (!end) {
++            out[n++] = *help;
++            if (!*help++) return;
++            continue;
++        }
++        char name[16];
++        snprintf(name, sizeof(name), "%.*s", (int)(end - help - 1), help + 1);
++        help = end + 1;
++        int a = !strcmp(name, "lstick") ? PAD_ACT_LS_UP : !strcmp(name, "rstick") ? PAD_ACT_RS_UP : 0;
++        const int stick = a != 0;
++        while (!stick && a < PAD_ACT_COUNT - 1 && strcmp(name, s_pad_acts[a].name)) a++;
++        if (!keyboard) {
++            n += snprintf(out + n, size - n, "%s", !stick ? pad_xi_label(xi[a <= PAD_ACT_RIGHT ? a : 0])
++                                                 : a == PAD_ACT_LS_UP ? "L stick" : "R stick");
++            continue;
++        }
++        static const int order[4] = {0, 2, 1, 3};   /* up, left, down, right: W A S D */
++        if (stick && keys[a][0] == VK_UP && keys[a + 1][0] == VK_DOWN && keys[a + 2][0] == VK_LEFT && keys[a + 3][0] == VK_RIGHT) {
++            n += snprintf(out + n, size - n, "Arrow keys");
++            continue;
++        }
++        for (int i = 0; i < (stick ? 4 : 1) && n < size; i++) {
++            const int* k = keys[a + (stick ? order[i] : 0)];
++            const int vk = k[0] ? k[0] : k[1] ? k[1] : k[2];
++            const char* key = vk ? pad_vk_name(vk) : NULL;
++            n += snprintf(out + n, size - n, "%s%s", i ? " " : "", key ? key : "-");
++        }
++    }
++    out[size - 1] = 0;
++}
++
+ /* Options page: one row per registered option (label, its one-line help,
+  * and the current value), then the key help and the last change. */
+ static void pad_ovl_draw_options(HDC dc, int w, int h, HFONT f_title, HFONT f_head, HFONT f_row, HFONT f_small)
+@@ -1508,23 +1595,25 @@ static void pad_ovl_draw_options(HDC dc, int w, int h, HFONT f_title, HFONT f_he
+     pad_ovl_text(dc, f_head, dim, 32, 64, 500, 24, "Option", DT_LEFT);
+     pad_ovl_text(dc, f_head, dim, 760, 64, 200, 24, "Setting", DT_LEFT);
+     const int n = (int)s_ovl_opt_count;
+-    const int row_y0 = 96, row_h = 48;
++    const int row_y0 = 96, row_h = n > 8 ? 44 : 48;
+     if (!n)
+         pad_ovl_text(dc, f_row, dim, 32, row_y0, w - 64, 24, "No options for this game.", DT_LEFT);
+     for (int i = 0; i < n; i++) {
+         const PadOvlOption* o = &s_ovl_opts[i];
+         const int y = row_y0 + i * row_h;
+         const int selected = i == s_ovl_opt_row;
+-        if (selected) pad_ovl_box(dc, 24, y, w - 48, row_h - 4, RGB(30, 33, 40), RGB(30, 33, 40));
++        if (selected) pad_ovl_box(dc, 24, y, w - 48, 44, RGB(30, 33, 40), RGB(30, 33, 40));
+         pad_ovl_text(dc, f_head, fg, 32, y + 2, 700, 24, o->label, DT_LEFT);
+-        if (o->help) pad_ovl_text(dc, f_small, dim, 32, y + 24, 700, 20, o->help, DT_LEFT);
++        char help[256];
++        pad_ovl_help(help, sizeof(help), o->help ? o->help : "");
++        pad_ovl_text(dc, f_small, dim, 32, y + 24, 700, 20, help, DT_LEFT);
+         int cur = o->get();
+         if (cur < 0 || cur >= o->count) cur = 0;
+         char cell[64];
+         snprintf(cell, sizeof(cell), selected ? "<   %s   >" : "%s",
+                  s_ovl_opt_armed == i ? "Press again" : o->values[cur]);
+-        if (selected) pad_ovl_box(dc, 754, y + 8, 200, row_h - 20, RGB(52, 46, 24), accent);
+-        pad_ovl_text(dc, f_row, selected ? accent : fg, 760, y + 8, 188, row_h - 20, cell,
++        if (selected) pad_ovl_box(dc, 754, y + 8, 200, 28, RGB(52, 46, 24), accent);
++        pad_ovl_text(dc, f_row, selected ? accent : fg, 760, y + 8, 188, 28, cell,
+                      selected ? DT_CENTER : DT_LEFT);
+     }
+     const int foot_y = h - 74;
+@@ -1741,6 +1830,9 @@ static void pad_shutdown_backend(void)
+ 
+ #if !PAD_BACKEND_XINPUT
+ /* The in-game Controls screen needs the Windows keyboard/XInput backend. */
++void cellPad_overlay_option_count(int index, int count) { (void)index; (void)count; }
++void cellPad_take(int on) { (void)on; }
++u32  cellPad_taken(u8 axes[4]) { memset(axes, 128, 4); return 0; }
+ int  cellPad_overlay_is_open(void) { return 0; }
+ int  cellPad_overlay_capturing(void) { return 0; }
+ void cellPad_overlay_toggle(void) {}
+@@ -2026,6 +2118,9 @@ s32 cellPadGetData(u32 port_no, CellPadData* data_guest)
+ #if defined(_WIN32)
+     /* Private window-message pulse used by unattended launch/menu tests. */
+     pad_apply_debug_pulse(&effective, port_no);
++#if PAD_BACKEND_XINPUT
++    pad_take_input(&effective, port_no);
++#endif
+ #endif
+ 
+     /* Deterministic one-shot input for unattended title/menu verification.
+@@ -2409,6 +2504,7 @@ s32 cellPadSetActDirect(u32 port_no, CellPadActParam* param)
+     const unsigned long long param_ea = (unsigned int)(uintptr_t)param;
+     u8 small_motor = vm_read8(param_ea + CELL_PAD_ACTUATOR_PARAM_SMALL);
+     u8 large_motor = vm_read8(param_ea + CELL_PAD_ACTUATOR_PARAM_LARGE);
++    if (small_motor) small_motor = 255;   /* the PS3's small motor is on or off: the game sends 1 */
+     if (!s_pad_rumble_on) small_motor = large_motor = 0;
+ 
+     pad_state_lock();
+diff --git a/libs/video/rsx_d3d12_backend.c b/libs/video/rsx_d3d12_backend.c
+index d0cfc56..0c254c9 100644
+--- a/libs/video/rsx_d3d12_backend.c
++++ b/libs/video/rsx_d3d12_backend.c
+@@ -288,6 +288,7 @@ typedef struct {
+     u32 rt_window_x, rt_window_y;
+     u32 scissor_x, scissor_y, scissor_w, scissor_h;
+     float clip_min, clip_max;
++    u8  flat_quad;      /* wide view: see wide_flat_quad() */
+     /* Guest viewport at draw time, in target pixels.  D3D12 consumes the
+      * rectangle directly (top-left origin, positive height) and the clip
+      * range as MinDepth/MaxDepth. */
+@@ -17578,6 +17579,142 @@ static u32 current_rt_off(u32* out_w, u32* out_h, u32 out_mrt[3],
+     return raw;
+ }
+ 
++/* ---------------------------------------------------------------------------
++ * Wide view: a window that is not 16:9 (Options page; after kannibalk1w1's
++ * port, MIT). The frame stays 1280x720 times the render scale and DXGI
++ * stretches it over the window, as always. The port's camera hook shows that
++ * much more of the world (tj_wide_shape), so the world keeps its proportions;
++ * the flat pictures over it (bars, text, minimap) are squeezed back here, and
++ * fades and bars from edge to edge still reach the edges. Frames without 3D
++ * (films, menus) and screens the port holds stay 16:9 between black bars.
++ * At 16:9 shape is 1 and nothing below changes a draw. Photo mode uses the
++ * same rules to leave the flat pictures out (tj_wide_hide_ui).
++ * -----------------------------------------------------------------------*/
++static struct {
++    volatile LONG on, held, hide_ui;
++    volatile LONG filled;       /* the last frame shown filled the window */
++    float shape;                /* window over 16:9, 1 = nothing to do */
++    LONG holding;               /* held, as it was when this frame began */
++    u32 deep;                   /* depth-tested draws in this frame */
++    int ui;                     /* this frame's flat pictures have begun */
++} s_wide = {1, 0, 0, 0, 1.0f, 0, 0, 0};
++
++float tj_wide_shape(void) { return s_wide.filled && !s_wide.held ? s_wide.shape : 1.0f; }
++void  tj_wide_hold(int on) { InterlockedExchange(&s_wide.held, on != 0); }
++void  tj_wide_hide_ui(int on) { InterlockedExchange(&s_wide.hide_ui, on != 0); }
++
++static int wide_full(void) { return s_wide.shape != 1.0f && s_wide.deep && !s_wide.holding; }
++/* How much narrower and lower a flat picture is drawn to look right in this window. */
++static float wide_kx(void) { return s_wide.shape > 1.0f ? 1.0f / s_wide.shape : 1.0f; }
++static float wide_ky(void) { return s_wide.shape < 1.0f ? s_wide.shape : 1.0f; }
++
++/* After a present: forget the frame and look at the window again. */
++static void wide_next_frame(void)
++{
++    InterlockedExchange(&s_wide.filled, wide_full());
++    s_wide.deep = 0;
++    s_wide.ui = 0;
++    s_wide.holding = s_wide.held;
++    float shape = 1.0f;
++    RECT r;
++    if (s_wide.on && s_d3d.hwnd && GetClientRect(s_d3d.hwnd, &r) && r.right > 0 && r.bottom > 0) {
++        shape = (float)r.right * (float)s_d3d.height / ((float)r.bottom * (float)s_d3d.width);
++        if (fabsf(shape - 1.0f) < 0.0125f) shape = 1.0f;   /* 1366x768 and the like */
++        shape = fminf(fmaxf(shape, 0.75f), 2.0f);          /* 4:3 to 32:9 */
++    }
++    if (shape != s_wide.shape)
++        fprintf(stderr, "[tj-wide] window %.3f of 16:9%s\n", shape, shape == 1.0f ? "" : ", wide view");
++    s_wide.shape = shape;
++}
++
++/* 0: not a rectangle given in screen coordinates (-1 to 1, w 1), else 1, +2 when it
++ * spans the frame's width, +4 its height, +8 with the 32-byte corners of the game's
++ * lighting passes (its flat pictures have 48). */
++static u8 wide_flat_quad(const float* v, u32 count, u32 stride)
++{
++    float lo[2] = {9.0f, 9.0f}, hi[2] = {-9.0f, -9.0f};
++    if (count != 4 && count != 6) return 0;
++    for (u32 i = 0; i < count; i++, v += 64) {             /* 16 float4 slots a vertex, position first */
++        if (v[3] != 1.0f || !(v[2] >= 0.0f && v[2] <= 1.0f)) return 0;
++        for (int k = 0; k < 2; k++) {
++            if (!(v[k] > -4.0f && v[k] < 4.0f)) return 0;
++            lo[k] = fminf(lo[k], v[k]);
++            hi[k] = fmaxf(hi[k], v[k]);
++        }
++    }
++    return (u8)(1 | (lo[0] <= -0.98f && hi[0] >= 0.98f ? 2 : 0) |
++                (lo[1] <= -0.98f && hi[1] >= 0.98f ? 4 : 0) | (stride == 32u ? 8 : 0));
++}
++
++enum { WIDE_WORLD, WIDE_FLAT, WIDE_FLAT_ACROSS, WIDE_HIDDEN };
++/* Called once for every draw, in order. */
++static int wide_draw_kind(const D3D12DrawRecord* dr, int color_count, int on_display)
++{
++    if (dr->depth_key & 1u) s_wide.deep++;
++    if (s_wide.shape == 1.0f && !s_wide.hide_ui) return WIDE_WORLD;
++    int flat = color_count == 1 && !(dr->depth_key & 1u) && !(dr->stencil_key & 1u) &&
++               !dr->depth_bounds_enable && (dr->flat_quad & 10u) != 10u;
++    for (int u = 0; u < RSX_MAX_TEXTURES; u++) {           /* it reads the picture so far: an effect */
++        const int t = dr->tex_rt[u];
++        if (dr->tex[u].set && (t == -2 || (t <= TEX_DISPLAY_SAMPLE_BASE &&
++                                           t > TEX_DISPLAY_SAMPLE_BASE - MAX_DISPLAY_SURFACES))) {
++            flat = 0;
++            on_display = 1;
++        }
++    }
++    if (!on_display) return WIDE_WORLD;
++    if (!flat) { s_wide.ui = 0; return WIDE_WORLD; }
++    if (!s_wide.ui) {
++        /* Depth writes do nothing without the test, but tell the game's post-processing,
++         * which spans the frame, from its flat pictures. */
++        if (!dr->blend || ((dr->depth_key & 2u) && (dr->flat_quad & 7u) != 1u)) return WIDE_WORLD;
++        s_wide.ui = 1;
++    }
++    if (s_wide.hide_ui) return WIDE_HIDDEN;
++    if (!wide_full()) return WIDE_WORLD;
++    return dr->flat_quad & (s_wide.shape > 1.0f ? 2u : 4u) ? WIDE_FLAT_ACROSS : WIDE_FLAT;
++}
++
++/* Viewport and scissor (host pixels, in a w x h target) of a flat picture. */
++static void wide_squeeze(int kind, float w, float h, D3D12_VIEWPORT* vp, D3D12_RECT* sc)
++{
++    const float kx = wide_kx(), ky = wide_ky(), x0 = w * (1.0f - kx) / 2, y0 = h * (1.0f - ky) / 2;
++    const int whole = sc->left <= 0 && sc->top <= 0 && sc->right >= (LONG)w && sc->bottom >= (LONG)h;
++    vp->TopLeftX = x0 + vp->TopLeftX * kx; vp->Width *= kx;
++    vp->TopLeftY = y0 + vp->TopLeftY * ky; vp->Height *= ky;
++    if (whole && kind != WIDE_FLAT_ACROSS) return;         /* markers may leave the 16:9 part */
++    sc->left = (LONG)(x0 + (float)sc->left * kx + 0.5f); sc->right = (LONG)(x0 + (float)sc->right * kx + 0.5f);
++    sc->top = (LONG)(y0 + (float)sc->top * ky + 0.5f); sc->bottom = (LONG)(y0 + (float)sc->bottom * ky + 0.5f);
++    if (kind != WIDE_FLAT_ACROSS) return;
++    /* Up to where the side pieces begin (wide_side), whatever a rounding or the game's scissor leaves out. */
++    if (x0 > 0.0f) { vp->TopLeftX -= 1; vp->Width += 2; sc->left = (LONG)(x0 + 0.5f); sc->right = (LONG)(w - x0 + 0.5f); }
++    else { vp->TopLeftY -= 1; vp->Height += 2; sc->top = (LONG)(y0 + 0.5f); sc->bottom = (LONG)(h - y0 + 0.5f); }
++}
++
++/* One side left free by a fade or a bar from edge to edge: its outermost 1/32, drawn out. */
++static void wide_side(int side, float w, float h, D3D12_VIEWPORT* vp, D3D12_RECT* sc)
++{
++    const float x0 = w * (1.0f - wide_kx()) / 2, y0 = h * (1.0f - wide_ky()) / 2;
++    if (x0 > 0.0f) {
++        vp->Width = x0 * 32; vp->TopLeftX = side ? w - vp->Width : 0.0f;
++        sc->left = side ? (LONG)(w - x0 + 0.5f) : 0; sc->right = side ? (LONG)w : (LONG)(x0 + 0.5f);
++    } else {
++        vp->Height = y0 * 32; vp->TopLeftY = side ? h - vp->Height : 0.0f;
++        sc->top = side ? (LONG)(h - y0 + 0.5f) : 0; sc->bottom = side ? (LONG)h : (LONG)(y0 + 0.5f);
++    }
++}
++
++/* This frame stays 16:9. Called with the back buffer bound: black, and the picture's place on it. */
++static int wide_bars(void) { return s_wide.shape != 1.0f && !wide_full(); }
++static void wide_bars_begin(D3D12_CPU_DESCRIPTOR_HANDLE rtv, D3D12_VIEWPORT* vp)
++{
++    static const float black[4] = {0, 0, 0, 1};
++    if (!wide_bars()) return;
++    s_d3d.cmd_list->lpVtbl->ClearRenderTargetView(s_d3d.cmd_list, rtv, black, 0, NULL);
++    vp->TopLeftX = vp->Width * (1.0f - wide_kx()) / 2; vp->Width *= wide_kx();
++    vp->TopLeftY = vp->Height * (1.0f - wide_ky()) / 2; vp->Height *= wide_ky();
++}
++
+ static void record_rt_registers(D3D12DrawRecord* dr)
+ {
+     const rsx_state* st = s_d3d.current_rsx_state;
+@@ -17642,6 +17779,11 @@ static void record_rt_registers(D3D12DrawRecord* dr)
+          * boolean register: any nonzero value enables it. */
+         dr->fp_srgb = st->shader_packer != 0 && !dr->fp_exp32 && integer_target;
+     }
++    if ((s_wide.shape != 1.0f || s_wide.hide_ui) && dr->is_vp && !st->depth_test_enable &&
++        (dr->vertex_count == 4 || dr->vertex_count == 6) && s_d3d.vp_vb_mapped)
++        dr->flat_quad = wide_flat_quad((const float*)((const u8*)s_d3d.vp_vb_mapped +
++            (u64)s_d3d.vp_parity * MAX_VERTICES * 256 + dr->vb_byte_offset),
++            dr->vertex_count, st->vertex_attribs[0].stride);
+     dr->stencil_key = rsx_stencil_key(st);
+     dr->stencil_ref = (u8)(st->stencil_ref & 0xFFu);
+     dr->back_stencil_ref = (u8)(st->back_stencil_ref & 0xFFu);
+@@ -21840,6 +21982,47 @@ static void d3d12_overlay_target(u32 fi, D3D12_RESOURCE_BARRIER* barrier,
+     cl->lpVtbl->SetGraphicsRootDescriptorTable(cl, 1, gpu);
+ }
+ 
++/* The finished picture between black bars, when no smoothing pass draws it. */
++static void d3d12_wide_copy(u32 fi, int ds, D3D12_RESOURCE_BARRIER* barrier, D3D12_RESOURCE_STATES* state)
++{
++    static ID3D12PipelineState* pso;
++    static int failed;
++    static const char hlsl[] =
++        "Texture2D tex : register(t0);\n"
++        "SamplerState smp : register(s0);\n"
++        "struct VO { float4 pos : SV_POSITION; float2 uv : TEXCOORD; };\n"
++        "VO vs(uint id : SV_VertexID) { VO o; o.uv = float2(id & 1, id >> 1);\n"
++        "  o.pos = float4(o.uv.x * 2 - 1, 1 - o.uv.y * 2, 0, 1); return o; }\n"
++        "float4 ps(VO i) : SV_TARGET { return float4(tex.SampleLevel(smp, i.uv, 0).rgb, 1); }\n";
++    if (!pso && !failed) failed = !(pso = d3d12_overlay_pso(hlsl, sizeof hlsl - 1));
++    if (!pso || !s_d3d.aa_srv_heap) return;
++    D3D12_CPU_DESCRIPTOR_HANDLE cpu, rtv;
++    D3D12_GPU_DESCRIPTOR_HANDLE gpu;
++    s_d3d.aa_srv_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_d3d.aa_srv_heap, &cpu);
++    s_d3d.aa_srv_heap->lpVtbl->GetGPUDescriptorHandleForHeapStart(s_d3d.aa_srv_heap, &gpu);
++    cpu.ptr += (SIZE_T)fi * s_d3d.srv_inc;
++    gpu.ptr += (UINT64)fi * s_d3d.srv_inc;
++    D3D12_SHADER_RESOURCE_VIEW_DESC sv = {0};
++    sv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
++    sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
++    sv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
++    sv.Texture2D.MipLevels = 1;
++    s_d3d.device->lpVtbl->CreateShaderResourceView(s_d3d.device, s_d3d.display_surface[ds].res, &sv, cpu);
++    display_surface_transition(ds, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
++    u32 out_w, out_h;
++    d3d12_overlay_target(fi, barrier, state, s_d3d.aa_srv_heap, &out_w, &out_h);
++    s_d3d.rtv_heap->lpVtbl->GetCPUDescriptorHandleForHeapStart(s_d3d.rtv_heap, &rtv);
++    rtv.ptr += fi * s_d3d.rtv_descriptor_size;
++    ID3D12GraphicsCommandList* cl = s_d3d.cmd_list;
++    D3D12_VIEWPORT vp = {0, 0, (float)out_w, (float)out_h, 0.0f, 1.0f};
++    wide_bars_begin(rtv, &vp);
++    cl->lpVtbl->RSSetViewports(cl, 1, &vp);
++    cl->lpVtbl->SetGraphicsRootDescriptorTable(cl, 1, gpu);
++    d3d12_owned_pso(pso);
++    cl->lpVtbl->IASetPrimitiveTopology(cl, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
++    cl->lpVtbl->DrawInstanced(cl, 4, 1, 0, 0);
++}
++
+ static int d3d12_overlay_ensure(void)
+ {
+     if (s_tj_ovl_pso) return 1;
+@@ -21859,12 +22042,14 @@ static int d3d12_overlay_ensure(void)
+     static const char hlsl_integer[] =
+         "cbuffer R : register(b0) { float4 rect; float4 r1; float4 r2; float4 r3; };\n"
+         "Texture2D tex : register(t0);\n"
++        "SamplerState smp : register(s0);\n"
+         "struct VO { float4 pos : SV_POSITION; float2 uv : TEXCOORD; };\n"
+         "VO vs(uint id : SV_VertexID) { VO o; float2 k = float2(id & 1, id >> 1);\n"
+         "  o.pos = float4(lerp(rect.x, rect.z, k.x), lerp(rect.y, rect.w, k.y), 0, 1);\n"
+         "  o.uv = k; return o; }\n"
+-        "float4 ps(VO i) : SV_TARGET {\n"
+-        "  return tex.Load(int3(min(int2(i.uv * float2(1024.0, 640.0)), int2(1023, 639)), 0)); }\n";
++        "float4 ps(VO i) : SV_TARGET { float2 size = float2(1024.0, 640.0), p = i.uv * size - 0.5;\n"
++        "  float2 t = floor(p) + saturate((frac(p) - 0.5) / fwidth(p) + 0.5);\n"
++        "  return tex.SampleLevel(smp, (t + 0.5) / size, 0); }\n";
+     _Static_assert(TJ_OVL_W == 1024 && TJ_OVL_H == 640,
+                    "overlay integer-scale shader hard-codes the overlay size");
+     const char* source = s_d3d.scale > 1 ? hlsl_integer : hlsl;
+@@ -21918,7 +22103,8 @@ static void d3d12_overlay_draw(u32 fi, D3D12_RESOURCE_BARRIER* barrier,
+     }
+     if (TJ_OVL_W * scale > 0.96f * (float)out_w)  scale = 0.96f * (float)out_w / TJ_OVL_W;
+     if (TJ_OVL_H * scale > 0.96f * (float)out_h) scale = 0.96f * (float)out_h / TJ_OVL_H;
+-    const float hx = TJ_OVL_W * scale / (float)out_w, hy = TJ_OVL_H * scale / (float)out_h;
++    const float hx = TJ_OVL_W * scale / (float)out_w * wide_kx();
++    const float hy = TJ_OVL_H * scale / (float)out_h * wide_ky();
+     const float rect[16] = {-hx, hy, hx, -hy};
+     cl->lpVtbl->SetGraphicsRoot32BitConstants(cl, 0, 16, rect, 0);
+     cl->lpVtbl->IASetPrimitiveTopology(cl, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+@@ -22358,6 +22544,7 @@ static int d3d12_smaa_draw(u32 fi, int ds, D3D12_RESOURCE_BARRIER* bb, D3D12_RES
+     cl->lpVtbl->OMSetRenderTargets(cl, 1, &rtv, FALSE, NULL);
+     vp.Width = (float)out_w; vp.Height = (float)out_h;
+     sc.right = (LONG)out_w; sc.bottom = (LONG)out_h;
++    wide_bars_begin(rtv, &vp);
+     cl->lpVtbl->RSSetViewports(cl, 1, &vp);
+     cl->lpVtbl->RSSetScissorRects(cl, 1, &sc);
+     gpu.ptr += (UINT64)6 * s_d3d.srv_inc;
+@@ -22406,6 +22593,12 @@ static int tj_skip_intro_set(int on)
+     InterlockedExchange(&s_tj_skip_intro, on != 0);
+     return tj_option_save("skip_intro", on != 0);
+ }
++static int tj_wide_get(void) { return s_wide.on != 0; }
++static int tj_wide_set(int on)
++{
++    InterlockedExchange(&s_wide.on, on != 0);
++    return tj_option_save("wide_view", on != 0);
++}
+ /* Quit to desktop: the same WM_CLOSE as the close button and Alt+F4. */
+ static const char* const s_tj_quit_values[] = {"Quit"};
+ static int tj_quit_get(void) { return 0; }
+@@ -22430,12 +22623,16 @@ static void d3d12_options_register(void)
+     cellPad_rumble_set(tj_option_load("vibration", 1));
+     cellAudio_set_volume_percent(tj_option_load("volume", 100));
+     s_tj_skip_intro = tj_option_load("skip_intro", 0) != 0;
++    s_wide.on = tj_option_load("wide_view", 1) != 0;
+     fprintf(stderr, "[tj-options] smoothing=%d key_prompts=%d vibration=%d volume=%d skip_intro=%d\n", (int)s_tj_aa_mode,
+             cellPad_prompts_get(), cellPad_rumble_get(), cellAudio_volume_percent(), tj_skip_intro_get());
+     cellPad_overlay_register_option("FPS counter", "Frames per second in the top-left corner.",
+                                     s_tj_fps_values, 2, tj_fps_get, tj_fps_set);
+     cellPad_overlay_register_option("Smoothing", "Softens jagged edges. SMAA keeps more detail than FXAA.",
+                                     s_tj_aa_values, 3, tj_aa_get, tj_aa_set);
++    cellPad_overlay_register_option("Wide view",
++                                    "Ultrawide and 16:10 monitors: more to see instead of a stretched picture.",
++                                    s_tj_fps_values, 2, tj_wide_get, tj_wide_set);
+     static const char* const prompt_values[] = {"PS3", "Auto"};
+     cellPad_overlay_register_option("Button prompts",
+                                     "Auto: your keys, or Xbox buttons with an Xbox controller. PS3: the original buttons.",
+@@ -22460,12 +22657,14 @@ static int d3d12_fps_ensure(void)
+     static const char hlsl[] =
+         "cbuffer R : register(b0) { float4 rect; float4 r1; float4 r2; float4 r3; };\n"
+         "Texture2D tex : register(t0);\n"
++        "SamplerState smp : register(s0);\n"
+         "struct VO { float4 pos : SV_POSITION; float2 uv : TEXCOORD; };\n"
+         "VO vs(uint id : SV_VertexID) { VO o; float2 k = float2(id & 1, id >> 1);\n"
+         "  o.pos = float4(lerp(rect.x, rect.z, k.x), lerp(rect.y, rect.w, k.y), 0, 1);\n"
+         "  o.uv = k; return o; }\n"
+-        "float4 ps(VO i) : SV_TARGET { uint w, h; tex.GetDimensions(w, h);\n"
+-        "  return tex.Load(int3(min(int2(i.uv * float2(w, h)), int2(w, h) - 1), 0)); }\n";
++        "float4 ps(VO i) : SV_TARGET { float2 size; tex.GetDimensions(size.x, size.y);\n"
++        "  float2 p = i.uv * size - 0.5, t = floor(p) + saturate((frac(p) - 0.5) / fwidth(p) + 0.5);\n"
++        "  return tex.SampleLevel(smp, (t + 0.5) / size, 0); }\n";
+     s_tj_fps_pso = d3d12_overlay_pso(hlsl, sizeof(hlsl) - 1);
+     if (!s_tj_fps_pso || !d3d12_overlay_surface(TJ_FPS_W, TJ_FPS_H, &s_tj_fps_tex,
+                                                 &s_tj_fps_upload, &s_tj_fps_heap)) {
+@@ -22478,9 +22677,77 @@ static int d3d12_fps_ensure(void)
+     return 1;
+ }
+ 
+-/* "60 FPS": GDI draws white text on black, whose brightness is the text's
++/* A few words in the counter's box for two seconds, counter or not. Constant strings only. */
++static const char* volatile s_tj_note;
++static volatile LONG64 s_tj_note_until;
++void tj_osd_note(const char* text)
++{
++    InterlockedExchange64(&s_tj_note_until, (LONG64)GetTickCount64() + 2000);
++    InterlockedExchangePointer((void* volatile*)&s_tj_note, (void*)text);
++}
++
++/* Photo mode's picture: the back buffer with everything but our own texts. The port gets its pixels
++ * (RGBA rows) one present later, when render_frame has drained the GPU, and the window's shape
++ * over 16:9, by which they are still to be stretched (NULL pixels: it failed). */
++typedef void (*TJPhotoDone)(const void* rgba, u32 pitch, u32 w, u32 h, float shape);
++static TJPhotoDone volatile s_photo_want;
++static struct { TJPhotoDone done; ID3D12Resource* buf; u32 pitch, w, h; float shape; } s_photo;
++void tj_photo_request(TJPhotoDone done) { InterlockedExchangePointer((void* volatile*)&s_photo_want, (void*)done); }
++
++static void d3d12_photo(u32 fi, D3D12_RESOURCE_BARRIER* barrier, D3D12_RESOURCE_STATES* state)
++{
++    if (s_photo.buf) {
++        void* pixels = NULL;
++        const D3D12_RANGE none = {0, 0};
++        if (FAILED(s_photo.buf->lpVtbl->Map(s_photo.buf, 0, NULL, &pixels))) pixels = NULL;
++        s_photo.done(pixels, s_photo.pitch, s_photo.w, s_photo.h, s_photo.shape);
++        if (pixels) s_photo.buf->lpVtbl->Unmap(s_photo.buf, 0, &none);
++        s_photo.buf->lpVtbl->Release(s_photo.buf);
++        s_photo.buf = NULL;
++    }
++    const TJPhotoDone done = (TJPhotoDone)InterlockedExchangePointer((void* volatile*)&s_photo_want, NULL);
++    if (!done) return;
++    u32 w, h;
++    rs_backbuffer_size(&w, &h);
++    const u32 pitch = (w * 4 + 255) & ~255u;
++    D3D12_HEAP_PROPERTIES hp = {0};
++    hp.Type = D3D12_HEAP_TYPE_READBACK;
++    D3D12_RESOURCE_DESC rd = {0};
++    rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
++    rd.Width = (UINT64)pitch * h;
++    rd.Height = rd.DepthOrArraySize = rd.MipLevels = 1;
++    rd.SampleDesc.Count = 1;
++    rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
++    if (FAILED(s_d3d.device->lpVtbl->CreateCommittedResource(s_d3d.device, &hp, D3D12_HEAP_FLAG_NONE, &rd,
++            D3D12_RESOURCE_STATE_COPY_DEST, NULL, &IID_ID3D12Resource, (void**)&s_photo.buf))) {
++        s_photo.buf = NULL;
++        done(NULL, 0, 0, 0, 1.0f);
++        return;
++    }
++    s_photo.done = done;
++    s_photo.pitch = pitch; s_photo.w = w; s_photo.h = h; s_photo.shape = s_wide.shape;
++    if (*state != D3D12_RESOURCE_STATE_COPY_SOURCE) {
++        barrier->Transition.StateBefore = *state;
++        barrier->Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
++        d3d12_owned_barriers(1, barrier);
++        *state = D3D12_RESOURCE_STATE_COPY_SOURCE;
++    }
++    D3D12_TEXTURE_COPY_LOCATION dst = {0}, src = {0};
++    dst.pResource = s_photo.buf;
++    dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
++    dst.PlacedFootprint.Footprint.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
++    dst.PlacedFootprint.Footprint.Width = w;
++    dst.PlacedFootprint.Footprint.Height = h;
++    dst.PlacedFootprint.Footprint.Depth = 1;
++    dst.PlacedFootprint.Footprint.RowPitch = pitch;
++    src.pResource = s_d3d.render_targets[fi];
++    src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
++    d3d12_owned_copy_texture(&dst, 0, 0, 0, &src, NULL);
++}
++
++/* "60 FPS" or a note: GDI draws white text on black, whose brightness is the text's
+  * coverage; that blends green text over a dark, mostly opaque box. */
+-static void tj_fps_image(u8* bgra, u32 fps)
++static void tj_fps_image(u8* bgra, const char* text, int size)
+ {
+     BITMAPINFO bi;
+     memset(&bi, 0, sizeof bi);
+@@ -22495,13 +22762,11 @@ static void tj_fps_image(u8* bgra, u32 fps)
+     HBITMAP bmp = dc ? CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, NULL, 0) : NULL;
+     if (bmp && bits) {
+         HGDIOBJ old_bmp = SelectObject(dc, bmp);
+-        HFONT font = CreateFontA(-24, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
++        HFONT font = CreateFontA(-size, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                                  CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, "Segoe UI");
+         HGDIOBJ old_font = SelectObject(dc, font);
+         SetBkMode(dc, TRANSPARENT);
+         SetTextColor(dc, RGB(255, 255, 255));
+-        char text[16];
+-        snprintf(text, sizeof text, "%u FPS", fps);
+         RECT r = {0, 0, TJ_FPS_W, TJ_FPS_H};
+         DrawTextA(dc, text, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+         GdiFlush();
+@@ -22540,12 +22805,17 @@ static void d3d12_fps_count(void)
+ /* When the counter is on, draws it over the final image. */
+ static void d3d12_fps_draw(u32 fi, D3D12_RESOURCE_BARRIER* barrier, D3D12_RESOURCE_STATES* state)
+ {
+-    if (!s_tj_fps_on || !d3d12_fps_ensure()) return;
+-    if (s_tj_fps_shown != (int)s_tj_fps_value) {
++    const char* note = (LONG64)GetTickCount64() < s_tj_note_until ? s_tj_note : NULL;
++    if ((!s_tj_fps_on && !note) || !d3d12_fps_ensure()) return;
++    char text[16];
++    snprintf(text, sizeof text, "%u FPS", s_tj_fps_value);
++    static const char* noted;
++    if (s_tj_fps_shown != (int)s_tj_fps_value || noted != note) {
+         void* mapped = NULL;
+         D3D12_RANGE nr = {0, 0};
+         if (SUCCEEDED(s_tj_fps_upload->lpVtbl->Map(s_tj_fps_upload, 0, &nr, &mapped)) && mapped) {
+-            tj_fps_image((u8*)mapped, s_tj_fps_value);
++            tj_fps_image((u8*)mapped, note ? note : text, note ? 18 : 24);
++            noted = note;
+             s_tj_fps_upload->lpVtbl->Unmap(s_tj_fps_upload, 0, NULL);
+             d3d12_overlay_upload(s_tj_fps_tex, s_tj_fps_upload, TJ_FPS_W, TJ_FPS_H, &s_tj_fps_readable);
+             s_tj_fps_shown = (int)s_tj_fps_value;
+@@ -22559,10 +22829,9 @@ static void d3d12_fps_draw(u32 fi, D3D12_RESOURCE_BARRIER* barrier, D3D12_RESOUR
+     /* Whole pixels: 1x up to 1080p, 2x at 1440p, 3x at 2160p. */
+     const u32 k = out_h >= 1440 ? out_h / 720 : 1;
+     const float m = 16.0f * (float)k;
+-    const float x0 = -1.0f + 2.0f * m / (float)out_w, y0 = 1.0f - 2.0f * m / (float)out_h;
+-    const float rect[16] = {x0, y0,
+-                            x0 + 2.0f * (float)(TJ_FPS_W * k) / (float)out_w,
+-                            y0 - 2.0f * (float)(TJ_FPS_H * k) / (float)out_h};
++    const float px = 2.0f / (float)out_w * wide_kx(), py = 2.0f / (float)out_h * wide_ky();
++    const float x0 = -1.0f + m * px, y0 = 1.0f - m * py;
++    const float rect[16] = {x0, y0, x0 + (float)(TJ_FPS_W * k) * px, y0 - (float)(TJ_FPS_H * k) * py};
+     cl->lpVtbl->SetGraphicsRoot32BitConstants(cl, 0, 16, rect, 0);
+     cl->lpVtbl->IASetPrimitiveTopology(cl, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+     cl->lpVtbl->DrawInstanced(cl, 4, 1, 0, 0);
+@@ -24579,6 +24848,12 @@ static void render_frame(u32 selected_buffer_id, u32 selected_display_raw,
+                     rs_bound_color_scale(cur_rt, cur_display, cur_scratch), cur_depth);
+                 rs_audit_draw(dr, d, draw_color_count, cur_rt, cur_display, cur_scratch,
+                               cur_m, cur_depth, raster_scale);
++                const int wide = wide_draw_kind(dr, draw_color_count,
++                                                 draw_color_count && cur_rt < 0 && !cur_scratch);
++                if (wide == WIDE_HIDDEN) continue;
++                D3D12_VIEWPORT wide_vp = {0};
++                D3D12_RECT wide_sc = {0};
++                float wide_w = 0, wide_h = 0;
+                 if (!draw_color_count) {
+                     u32 dw = cur_depth ? s_d3d.depth_surface[cur_depth - 1u].w : s_d3d.width;
+                     u32 dh = cur_depth ? s_d3d.depth_surface[cur_depth - 1u].h : s_d3d.height;
+@@ -24630,6 +24905,13 @@ static void render_frame(u32 selected_buffer_id, u32 selected_display_raw,
+                         dr, 0, 0, tw, th);
+                     rs_scale_viewport(&dvp, raster_scale);
+                     rs_scale_rect(&dsc, raster_scale);
++                    if (wide != WIDE_WORLD) {
++                        wide_w = (float)(tw * rs_factor(raster_scale));
++                        wide_h = (float)(th * rs_factor(raster_scale));
++                        wide_squeeze(wide, wide_w, wide_h, &dvp, &dsc);
++                        wide_vp = dvp;
++                        wide_sc = dsc;
++                    }
+                     s_d3d.cmd_list->lpVtbl->RSSetViewports(s_d3d.cmd_list, 1, &dvp);
+                     s_d3d.cmd_list->lpVtbl->RSSetScissorRects(s_d3d.cmd_list, 1, &dsc);
+                 }
+@@ -24792,6 +25074,13 @@ static void render_frame(u32 selected_buffer_id, u32 selected_display_raw,
+                 int diag_query = tj_indexed_gpu_begin(query_tag);
+                 s_d3d.cmd_list->lpVtbl->DrawInstanced(s_d3d.cmd_list,
+                     dr->vertex_count, 1, dr->vb_byte_offset / 256, 0);
++                for (int side = 0; wide == WIDE_FLAT_ACROSS && side < 2; side++) {
++                    wide_side(side, wide_w, wide_h, &wide_vp, &wide_sc);
++                    s_d3d.cmd_list->lpVtbl->RSSetViewports(s_d3d.cmd_list, 1, &wide_vp);
++                    s_d3d.cmd_list->lpVtbl->RSSetScissorRects(s_d3d.cmd_list, 1, &wide_sc);
++                    s_d3d.cmd_list->lpVtbl->DrawInstanced(s_d3d.cmd_list,
++                        dr->vertex_count, 1, dr->vb_byte_offset / 256, 0);
++                }
+                 if (cur_depth && (!dpso || (dr->depth_key & 3u) == 3u ||
+                                   (dr->stencil_key & 1u)))
+                     s_d3d.depth_surface[cur_depth - 1u].sample_dirty = 1;
+@@ -25250,9 +25539,12 @@ static void render_frame(u32 selected_buffer_id, u32 selected_display_raw,
+         const int smaa_drawn = aa_source_ds >= 0 && s_tj_aa_mode == 2 &&
+             !s_d3d.prefix_owner_active && s_d3d.display_surface[aa_source_ds].res &&
+             d3d12_smaa_draw(fi, aa_source_ds, &barrier, &before_present, backbuffer_w, backbuffer_h);
+-        if (!smaa_drawn && aa_source_ds >= 0 && s_d3d.pipeline_state_aa && s_d3d.aa_srv_heap &&
+-            s_tj_aa_mode && !s_d3d.prefix_owner_active &&
+-            s_d3d.display_surface[aa_source_ds].res) {
++        const int fxaa = !smaa_drawn && aa_source_ds >= 0 && s_d3d.pipeline_state_aa && s_d3d.aa_srv_heap &&
++            s_tj_aa_mode && !s_d3d.prefix_owner_active && s_d3d.display_surface[aa_source_ds].res;
++        if (!smaa_drawn && !fxaa && wide_bars() && aa_source_ds >= 0 && !s_d3d.prefix_owner_active &&
++            s_d3d.display_surface[aa_source_ds].res)
++            d3d12_wide_copy(fi, aa_source_ds, &barrier, &before_present);
++        if (fxaa) {
+             ID3D12Resource* src_res = s_d3d.display_surface[aa_source_ds].res;
+             D3D12_CPU_DESCRIPTOR_HANDLE aa_cpu;
+             D3D12_GPU_DESCRIPTOR_HANDLE aa_gpu;
+@@ -25281,6 +25573,7 @@ static void render_frame(u32 selected_buffer_id, u32 selected_display_raw,
+             /* Output size: with TJ_RENDER_SCALE the 1:1 internal swap chain. */
+             D3D12_VIEWPORT aa_vp = {0, 0, (float)backbuffer_w, (float)backbuffer_h, 0.0f, 1.0f};
+             D3D12_RECT aa_sc = {0, 0, (LONG)backbuffer_w, (LONG)backbuffer_h};
++            wide_bars_begin(aa_rtv, &aa_vp);
+             cl->lpVtbl->RSSetViewports(cl, 1, &aa_vp);
+             cl->lpVtbl->RSSetScissorRects(cl, 1, &aa_sc);
+             d3d12_owned_root(s_d3d.root_signature);
+@@ -25296,6 +25589,7 @@ static void render_frame(u32 selected_buffer_id, u32 selected_display_raw,
+         /* FPS counter, then the in-game Controls/Options screen (F2/F1) over the final image. */
+         d3d12_fps_count();
+         if (!s_d3d.prefix_owner_active) {
++            d3d12_photo(fi, &barrier, &before_present);
+             d3d12_fps_draw(fi, &barrier, &before_present);
+             d3d12_overlay_draw(fi, &barrier, &before_present);
+         }
+@@ -25580,6 +25874,7 @@ static void render_frame(u32 selected_buffer_id, u32 selected_display_raw,
+     if (tj_prefix_cost_enabled()) tj_prefix_cost_report(GetTickCount64());
+     s_d3d.backbuffer_state = D3D12_RESOURCE_STATE_PRESENT;
+     s_d3d.fifo_prefix_epoch_cleared = 0;
++    wide_next_frame();
+     for (int i = 0; i < MAX_DISPLAY_SURFACES; ++i)
+         display_coverage_reset(&s_d3d.display_surface[i]);
+     s_d3d.fifo_prefix_epoch_open = 0;

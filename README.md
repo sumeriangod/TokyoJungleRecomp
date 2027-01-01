@@ -145,6 +145,11 @@ launcher lists 3840×2160 only when your monitor has at least that many pixels.
 SMAA keeps more detail than FXAA. They replace the PS3's own anti-aliasing (MLAA), which the port
 skips because it was the slowest part of each frame.
 
+**Monitors that aren't 16:9** (ultrawide, 16:10): in play the game shows more of the city instead of
+stretching the picture, and the bars, text and minimap keep their shape. Menus, films, the map and
+the animal choice stay 16:9 with black bars. To go back to the stretched picture, turn **Wide view**
+off in the Options (**F1**).
+
 **No DLSS or FSR:** the game is light (4K plays smoothly on the PC it was tested on), and DLSS and
 FSR 2/3 need data a PS3 game doesn't produce, such as how each pixel moves between frames.
 
@@ -158,8 +163,20 @@ Keyboard, mouse buttons, Xbox-style controllers and PlayStation ones (DualSense 
 USB or Bluetooth) all work. Press **F2** in game (or **Back + Start** on a controller) to change any
 key or button; changes save to `engine\controls.ini` and apply right away.
 
-**F1** opens the in-game Options: FPS counter, smoothing (off, FXAA or SMAA), button prompts,
-vibration, volume, skip intro and Quit to desktop. Changes apply at once and are remembered (`launcher.ini`).
+**F1** opens the in-game Options: photo mode, bring back a save, FPS counter, smoothing (off, FXAA or
+SMAA), wide view, button prompts, vibration, volume, skip intro and Quit to desktop. Changes apply at
+once and are remembered (`launcher.ini`).
+
+**Photo mode** (F1, while you are playing) stops the world, hides the bars and text and frees the camera:
+sticks to move and look, L2/R2 down and up, L1/R1 zoom, Square to go faster, Circle to leave. Triangle
+saves a PNG in the `Tokyo Jungle` folder of your Windows Pictures, at the resolution picked in the
+launcher and without the FPS counter.
+The Options page names the keys or buttons you are using (to save: V on the keyboard, Y on an Xbox
+controller).
+
+**Save backups:** the game copies your save to `engine\savedata-backups` at every start and after every
+save, and keeps the last ten copies and one for each of the last seven days you played. To get one back,
+pick its date in F1 > **Bring back a save** and start the game again.
 
 | Action | Keyboard | Controller |
 |--------|----------|------------|
@@ -297,6 +314,11 @@ newer ps3recomp tools and steps than they listed. This project scripts all of it
 - Skip intro: `patches/ps3recomp/tj-skip-intro.patch` adds it to the Options page, and
   `tj_title_skip_intro` in `src/tj_crt_overrides.cpp` takes the title straight to the step the game
   itself uses when a button is pressed after the logos.
+- Wide view, photo mode, save backups, full-strength small motor and no PlayStation Network question after
+  a run: `patches/ps3recomp/tj-extras.patch`, `src/tj_photo.cpp`, `src/tj_backup.cpp` and the
+  `EXTRA_SITES` hooks in `scripts/post_lift.py`, adapted from kannibalk1w1's port (MIT). The
+  frame stays 1280x720 times the scale: the game's camera sees more and the flat pictures are squeezed,
+  so that the window's stretching gives both the right shape.
 
 </details>
 
@@ -324,6 +346,7 @@ git apply ../tokyojungle/patches/ps3recomp/tj-edat-file.patch
 git apply ../tokyojungle/patches/ps3recomp/tj-pad-sony.patch
 git apply ../tokyojungle/patches/ps3recomp/tj-xbox-prompts.patch
 git apply ../tokyojungle/patches/ps3recomp/tj-skip-intro.patch
+git apply ../tokyojungle/patches/ps3recomp/tj-extras.patch
 cd ../tokyojungle
 pip install -r requirements.txt
 cp /path/to/EBOOT.ELF /path/to/PARAM.SFO input/
@@ -369,6 +392,8 @@ Never commit game files or anything made from them: the decrypted EBOOT, `tj.eda
 - **Automatic build, launcher and build fixes:** [Silvio Diaz](https://github.com/SilvioDiaz).
 - **Save transactions** (a failed save keeps the previous one; `src/tj_savedata_transaction.cpp`,
   `docs/SAVEDATA-TRANSACTIONS.md`): [MatyMeatBoy](https://github.com/MatyMeatBoy).
+- **Wide view, photo mode, save backups** and two fixes (vibration, no PlayStation Network question) come
+  from [kannibalk1w1](https://github.com/kannibalk1w1/TokyoJungle-Linux)'s port (MIT), adapted to this one.
 - **This project** (European release and languages, new launcher, 4K, FPS counter, in-game options,
   SMAA): [sumeriangod](https://github.com/sumeriangod).
 - Movies are decoded with [FFmpeg](https://ffmpeg.org); decryption uses [RPCS3](https://rpcs3.net).

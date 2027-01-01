@@ -968,6 +968,9 @@ void tj_survival_loader_result_trace(ppu_context* ctx, uint32_t return_ea,
 void tj_survival_scene_state_trace(ppu_context* ctx, uint32_t scene_ea,
                                    uint32_t site)
 {
+    extern void tj_photo_guest_frame(uint32_t mode);   /* once a frame, on the game's main thread */
+    if (ctx && scene_ea && site == 0 && ctx->thread_id == 1)
+        tj_photo_guest_frame(vm_read32(scene_ea + 0x490));
     const bool trace_state = getenv("TJ_SCENE_STATE") != nullptr;
     const bool report_ready = getenv("TJ_SCENE_READY") != nullptr;
     const bool title_gate = getenv("TJ_TITLE_GATE") != nullptr;

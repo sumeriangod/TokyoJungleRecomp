@@ -337,6 +337,8 @@ add_executable(tokyojungle
     src/tj_present.cpp
     src/tj_gcm_interrupt.cpp
     src/tj_savedata_transaction.cpp  # save transactions (by matymeatboy)
+    src/tj_backup.cpp             # copies of the save
+    src/tj_photo.cpp              # photo mode and the wide view's camera (post_lift hooks)
     ${TJ_SPU_SOURCES}
     src/gen/ppu_hle_nids.cpp   # generated: NID -> ps3recomp lib handler
     ${PS3RECOMP_PPU_SOURCES}
@@ -480,6 +482,11 @@ if(PS3RECOMP_BUILD_TESTS)
     endif()
 
     if(WIN32)
+        add_executable(tj_backup_test tests/backup/main.cpp)
+        target_include_directories(tj_backup_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
+        if(BUILD_TESTING)
+            add_test(NAME tj_backup COMMAND tj_backup_test)
+        endif()
         add_executable(tj_pad_sony_test tests/pad_sony/main.c)
         target_include_directories(tj_pad_sony_test PRIVATE ${PS3RECOMP_DIR}/libs/input)
         target_link_libraries(tj_pad_sony_test PRIVATE hid setupapi)

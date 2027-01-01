@@ -84,7 +84,7 @@
       "defaults": { "launcher/dont_ask": "1" }
     }
   ],
-  "saves": ["{install}/engine/savedata", "{install}/engine/controls.ini", "{install}/launcher.ini"],
+  "saves": ["{install}/engine/savedata", "{install}/engine/savedata-backups", "{install}/engine/controls.ini", "{install}/launcher.ini"],
   "folders": {
     "saves": [{ "path": "{install}/engine/savedata" }],
     "logs": [{ "path": "{install}/logs" }],
